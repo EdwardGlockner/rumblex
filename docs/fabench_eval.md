@@ -151,8 +151,37 @@ The test split was then run once, on 2026-11-28, with the kept setting and the s
 It agrees with dev: WER 10.4% against 10.7%, timing on matched words within 1 ms, F1 0.504 against 0.507.
 Track 1 on test gave start 25.1 ms, end 29.6 ms and F1 0.536.
 
-The WhisperX side (`whisperx_asr`) has not been run, so there is no other tool to compare with here. The
-runs took 58 to 79 minutes each on a shared card and are not speed measurements.
+The runs took 58 to 79 minutes each on a shared card and are not speed measurements.
+
+### Next to FA-Bench's published rows
+
+FA-Bench's leaderboard (olewave.com/en/leaderboard/fa-bench, as read on 2026-11-28) has a table "ASR with
+timestamps, word timestamp F1 at 20 ms" with a column for clean Buckeye and one for WER on Buckeye. Some
+of its rows, not re-run here, with our test result placed among them:
+
+| system | F1 @ 20 ms, Buckeye clean | WER, Buckeye |
+|---|---|---|
+| Olewave Olign v1 (listed unranked) | 0.702 | 9.9% |
+| rumblex 0.6.1 (our run, test) | 0.504 | 10.4% |
+| Google Chirp 2 | 0.492 | 13.1% |
+| Google Chirp 3 | 0.479 | 13.5% |
+| CrisperWhisper | 0.463 | 11.5% |
+| IBM Granite Speech 4.1 Plus | 0.450 | 10.4% |
+| Qwen3-ASR-Flash | 0.376 | 10.1% |
+| Parakeet-TDT | 0.156 | 11.0% |
+| Whisper large-v3 | 0.067 | 13.7% |
+
+Read this with care:
+
+- The page does not say which split that column is on. Its footnotes speak of "clean Buckeye test
+  utterances", and in track 1 its WhisperX row matched our test run and not our dev run, so test is
+  assumed.
+- Our row is our own run on a GTX 1070 with one setting chosen on dev (fillers left out). Theirs are
+  their runs.
+- The leaderboard ranks by the mean over four columns (TIMIT and Buckeye, clean and noisy). Only clean
+  Buckeye has been run here, so this says where rumblex would sit in one column, not what rank it would
+  get.
+- WhisperX end to end is not in their table, and `whisperx_asr` has not been run here.
 
 Background and how to run it:
 
