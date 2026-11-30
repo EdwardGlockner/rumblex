@@ -401,9 +401,10 @@ class RumbleTranscriber:
             text_ids, lang = parse_generated(row, self._decode_special, forced)
             pos = text_positions(row)
             lps = None
-            # a row that already stopped keeps getting scored while others decode, but its pad tokens aren't
-            # text positions, so only the positions of text tokens are compared
-            if picked and len(picked[b]) == len(row) and all(picked[b][p] == row[p] for p in pos):
+            # a row that already stopped keeps getting scored while others decode, and DeferredStopCheck in
+            # transformers >= 5.24 (MPS) runs one extra step that _undo_generation_steps trims off `out` but
+            # cannot undo in `rec`, leaving len(picked[b]) == len(row) + 1; compare text positions directly
+            if picked and len(picked[b]) >= len(row) and all(picked[b][p] == row[p] for p in pos):
                 lps = [float(logprobs[b, p]) for p in pos]
             text = self.tokenizer.decode(text_ids, clean_up_tokenization_spaces=False).strip()
             results.append(
