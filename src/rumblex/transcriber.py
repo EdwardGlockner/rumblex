@@ -113,14 +113,67 @@ def quiet_loading() -> Iterator[None]:
             hf_logging.enable_progress_bar()
 
 
+# Rumble-2-Flash supports 45 languages (docs.reson8.dev/speech-to-text/features/languages/), 15 more
+# than Qwen3-ASR's processor table in transformers. Values match the `language <Name>` prefix the model
+# emits when detecting the language (`nb` -> "Norwegian", `bn` -> "Bengali").
+EXTRA_LANGUAGE_CODE_TO_NAME: dict[str, str] = {
+    "af": "Afrikaans",
+    "bn": "Bengali",
+    "bs": "Bosnian",
+    "ca": "Catalan",
+    "ceb": "Cebuano",
+    "eu": "Basque",
+    "hr": "Croatian",
+    "is": "Icelandic",
+    "lt": "Lithuanian",
+    "lv": "Latvian",
+    "mt": "Maltese",
+    "nb": "Norwegian",
+    "no": "Norwegian",
+    "sq": "Albanian",
+    "sr": "Serbian",
+    "uk": "Ukrainian",
+}
+_LANGUAGE_ALIASES: dict[str, str] = {
+    "bangla": "Bengali",
+    "norwegian bokmål": "Norwegian",
+    "norwegian bokmal": "Norwegian",
+}
+
+
 def language_name(language: str | None) -> str | None:
-    """'nl' / 'dutch' / 'Dutch' -> 'Dutch', resolved the same way the transformers processor does."""
+    """'nl' / 'dutch' / 'Dutch' / 'hr' / 'Croatian' -> canonical English name for Rumble-2-Flash."""
     if language is None:
         return None
+    key = language.strip().lower()
+    if key in _LANGUAGE_ALIASES:
+        return _LANGUAGE_ALIASES[key]
     from transformers.audio_utils import prepare_language_inputs
     from transformers.models.qwen3_asr.processing_qwen3_asr import LANGUAGE_CODE_TO_NAME
 
-    return prepare_language_inputs(language, 1, LANGUAGE_CODE_TO_NAME, return_code=False)[0]
+    codes = {**LANGUAGE_CODE_TO_NAME, **EXTRA_LANGUAGE_CODE_TO_NAME}
+    return prepare_language_inputs(language, 1, codes, return_code=False)[0]
+
+
+def _transcription_inputs(processor, clips, forced: str | None, prompt: str | None, options: dict):
+    """Build processor inputs, bypassing Qwen3-ASR's 30-language allowlist for Rumble's extra 15 languages."""
+    from transformers.models.qwen3_asr.processing_qwen3_asr import LANGUAGE_CODE_TO_NAME
+
+    if forced is None or forced in LANGUAGE_CODE_TO_NAME.values():
+        return processor.apply_transcription_request(audio=clips, language=forced, prompt=prompt, **options)
+    conversations = []
+    for clip in clips:
+        messages = []
+        if prompt is not None:
+            messages.append({"role": "system", "content": [{"type": "text", "text": prompt}]})
+        messages.append({"role": "user", "content": [{"type": "audio", "audio": clip}]})
+        messages.append(
+            {"role": "assistant", "content": [{"type": "text", "text": f"language {forced}<asr_text>"}]}
+        )
+        conversations.append(messages)
+    return processor.apply_chat_template(
+        conversations, tokenize=True, return_dict=True, continue_final_message=True, **options
+    )
 
 
 def parse_generated(
@@ -362,15 +415,13 @@ class RumbleTranscriber:
 
     def _run_batch(self, audio, batch, language, prompt, options, keep_states, hotwords=None):
         clips = [prepare_clip(c.slice(audio)) for c in batch]
-        inputs = self.processor.apply_transcription_request(
-            audio=clips, language=language, prompt=prompt, **options
-        )
+        forced = language_name(language)
+        inputs = _transcription_inputs(self.processor, clips, forced, prompt, options)
         zero_feature_padding(inputs)
         # Each <|audio_pad|> placeholder receives one encoder frame, so its count per row is that clip's
         # share of the packed encoder output.
         frames = (inputs["input_ids"] == self.model.config.audio_token_id).sum(-1).tolist()
         inputs = inputs.to(self.device, dtype=self.dtype)
-        forced = language_name(language)
 
         from transformers import LogitsProcessorList
 

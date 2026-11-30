@@ -60,6 +60,36 @@ def test_language_from_prefix(text, lang):
     assert language_from_prefix(text) == lang
 
 
+def test_all_45_rumble_languages_resolve():
+    from rumblex.transcriber import EXTRA_LANGUAGE_CODE_TO_NAME, language_name
+
+    assert language_name("hr") == "Croatian" and language_name("Croatian") == "Croatian"
+    assert language_name("uk") == "Ukrainian" and language_name("mt") == "Maltese"
+    assert language_name("nb") == "Norwegian" and language_name("no") == "Norwegian"
+    assert language_name("Norwegian Bokmål") == "Norwegian"
+    assert language_name("bn") == "Bengali" and language_name("Bangla") == "Bengali"
+    for code, name in EXTRA_LANGUAGE_CODE_TO_NAME.items():
+        assert language_name(code) == name and language_name(name) == name
+
+
+def test_extra_language_inputs_match_chat_template():
+    import numpy as np
+    from huggingface_hub import try_to_load_from_cache
+
+    if not isinstance(try_to_load_from_cache("Reson8/Rumble-2-Flash", "tokenizer_config.json"), str):
+        pytest.skip("model files not cached")
+    from transformers import AutoProcessor
+
+    from rumblex.transcriber import _transcription_inputs
+
+    p = AutoProcessor.from_pretrained("Reson8/Rumble-2-Flash")
+    clip = np.zeros(16000, dtype=np.float32)
+    opts = {"digits": True, "filler": False, "verbatim": True}
+    inp = _transcription_inputs(p, [clip], "Croatian", "context", opts)
+    decoded = p.tokenizer.decode(inp["input_ids"][0], skip_special_tokens=False)
+    assert "language Croatian<asr_text>" in decoded and "context" in decoded
+
+
 def test_split_packed():
     states = torch.arange(10.0).reshape(10, 1)
     a, b, c = split_packed(states, [3, 5, 2])
