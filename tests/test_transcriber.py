@@ -265,3 +265,55 @@ def test_token_logprobs_recorder_keeps_the_greedy_token():
     assert toks == [[1, 2], [0, 0]]
     assert lps[0, 0] == pytest.approx(float(torch.log_softmax(scores[0], -1)[1]))
     assert lps[1, 1] == pytest.approx(float(torch.log(torch.tensor(1 / 3))))
+
+
+def test_token_logprobs_survive_deferred_stop_check(monkeypatch):
+    """DeferredStopCheck in transformers >= 5.24 (MPS) scores one step past EOS and trims `out` via
+    _undo_generation_steps, leaving len(picked[b]) == len(row) + 1; token_logprobs must still be kept."""
+    import numpy as np
+
+    import rumblex.transcriber as T
+
+    tr = object.__new__(T.RumbleTranscriber)
+    tr.device = torch.device("cpu")
+    tr.dtype = torch.float32
+    tr.tokenizer = type("Tok", (), {"decode": lambda self, ids, **kw: "hi"})()
+    tr.audio_tower = type("Tower", (), {"ln_post": object()})()
+
+    class FakeProc:
+        def apply_transcription_request(self, audio, **kw):
+            from transformers import BatchFeature
+
+            return BatchFeature(
+                {
+                    "input_ids": torch.tensor([[1, 99595, 2]]),
+                    "input_features": torch.zeros((1, 128, 100)),
+                    "input_features_mask": torch.ones((1, 100), dtype=torch.long),
+                }
+            )
+
+    class FakeModel:
+        config = type("Cfg", (), {"audio_token_id": 99595})()
+
+        def generate(self, input_ids, logits_processor, **kw):
+            # Score 3 steps (500, EOS, extra speculative step) while returning 2 generated tokens (500, EOS)
+            for tok in (500, EOS_ID, EOS_ID):
+                s = torch.zeros((1, FIRST_SPECIAL_ID + 100))
+                s[0, tok] = 5.0
+                logits_processor[0](input_ids, s)
+            return torch.tensor([[1, 99595, 2, 500, EOS_ID]])
+
+    tr.processor = FakeProc()
+    tr.model = FakeModel()
+    tr.audio_tower.ln_post = type(
+        "LN",
+        (),
+        {
+            "register_forward_hook": lambda self, fn: (
+                fn(None, None, torch.zeros((1, 896))),
+                type("H", (), {"remove": lambda s: None})(),
+            )[1]
+        },
+    )()
+    out = tr._run_batch(np.zeros(16000, np.float32), [SpeechChunk(0, 16000)], "English", None, {}, True)
+    assert out[0].token_logprobs is not None and len(out[0].token_logprobs) == 1
