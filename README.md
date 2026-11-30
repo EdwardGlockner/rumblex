@@ -9,8 +9,9 @@ Rumble-2-Flash has a CTC head next to its decoder. rumblex uses it for word time
 the text and the CTC head aligns it to the audio, reusing the encoder pass that already ran. So alignment
 is one linear layer and a Viterbi search, not a second model.
 
-The model is a 0.5B fine-tune of Qwen3-ASR-0.6B. Its card lists 45 languages; I've benchmarked 13 of
-them (below). You can try it in the browser with the [demo Space](https://huggingface.co/spaces/edwardgl/rumblex).
+The model is a 0.5B fine-tune of Qwen3-ASR-0.6B. Its card lists 45 languages, and `--language` takes any
+of them; I've benchmarked 13 (below). You can try it in the browser with the
+[demo Space](https://huggingface.co/spaces/edwardgl/rumblex).
 
 ![rumblex transcribing two files and writing subtitles](docs/demo.gif)
 
@@ -48,6 +49,7 @@ pip install "rumblex[server]"    # for rumblex serve
 Needs Python 3.11 or 3.12 and ffmpeg on `PATH`. On Windows, PyPI's torch is CPU-only, so for a GPU install
 torch and torchaudio from [pytorch.org](https://pytorch.org/get-started/locally/) first. Ampere and newer
 run in bf16, older GPUs in float32 (a 6 GB GTX 1060 works at the default batch size). CPU works but is slow.
+On Apple Silicon, pass `--device mps`; that path was tested by a contributor on a Mac, not by me.
 
 From source, `git clone https://github.com/EdwardGlockner/rumblex && cd rumblex && uv sync` (add
 `--extra diarize` for speaker labels). The lock file pins CUDA 12.6 wheels, which still support Pascal; for
