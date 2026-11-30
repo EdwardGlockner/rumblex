@@ -73,9 +73,11 @@ class ChunkTranscript:
 
 
 def default_dtype(device: str | torch.device) -> torch.dtype:
-    """bf16 on Ampere and newer, float32 elsewhere (Pascal has no bf16 and slow fp16)."""
+    """bf16 on Ampere+ GPUs and Apple Silicon MPS, float32 elsewhere (Pascal has no bf16 and slow fp16)."""
     device = torch.device(device)
     if device.type == "cuda" and torch.cuda.get_device_capability(device)[0] >= 8:
+        return torch.bfloat16
+    if device.type == "mps":
         return torch.bfloat16
     return torch.float32
 
