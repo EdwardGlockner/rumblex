@@ -29,7 +29,7 @@ def worker(monkeypatch):
 
     def transcribe(audio, model, **kwargs):
         calls.append(("transcribe", audio, kwargs))
-        return result(['"heard', "this.\"", "—", "mm-hmm", "it's"] if "quoted" in audio else ["heard", "this"])
+        return result(['"heard', 'this."', "—", "mm-hmm", "it's"] if "quoted" in audio else ["heard", "this"])
 
     monkeypatch.setattr(rumblex, "load_model", lambda model_id, device=None: (model_id, device))
     monkeypatch.setattr(rumblex, "align", align)
@@ -73,8 +73,12 @@ def test_transcribe_strips_punctuation_at_word_edges_and_drops_empty_words(worke
     jobs = [{"item_id": "a", "audio_path": "quoted.wav"}]
     assert mod.main([write_jobs(tmp_path, jobs), "some/model", "cpu", "transcribe"]) == 0
     rec = json.loads(capsys.readouterr().out.splitlines()[0])
-    assert rec["words"] == [["heard", 0.0, 0.4, 0.9], ["this", 0.5, 0.9, 0.9], ["mm-hmm", 1.5, 1.9, 0.9],
-                            ["it's", 2.0, 2.4, 0.9]]
+    assert rec["words"] == [
+        ["heard", 0.0, 0.4, 0.9],
+        ["this", 0.5, 0.9, 0.9],
+        ["mm-hmm", 1.5, 1.9, 0.9],
+        ["it's", 2.0, 2.4, 0.9],
+    ]
 
 
 def test_fillers_can_be_kept_from_the_environment(worker, tmp_path, capsys, monkeypatch):
