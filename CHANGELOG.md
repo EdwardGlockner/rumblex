@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.2 (2026-11-30)
+
+Four fixes contributed by Mohammed Lubbad (#2, #4, #5, #6).
+
+- `--language` and `language=` take all 45 languages of Rumble-2-Flash. The 15 that transformers'
+  language table lacks (`af`, `bn`, `bs`, `ca`, `ceb`, `eu`, `hr`, `is`, `lt`, `lv`, `mt`, `nb`/`no`,
+  `sq`, `sr`, `uk`) raised `Unsupported language` before.
+- Words that end in a combining mark, as in Arabic and Devanagari, are handled like other words when
+  punctuation is attached. Arabic tatweel is ignored when words are compared, and `؟`, `۔` and `।` end
+  a sentence.
+- On Apple Silicon (`--device mps`) with transformers 5.24 or newer, words lost `probability` and
+  `ctc_match`, because generation runs one extra step there. They are kept now. CPU and CUDA were not
+  affected.
+- `--device mps` defaults to bfloat16. The default device is unchanged: cuda if available, else cpu.
+
+The MPS changes were tested by the contributor on a Mac, not here.
+
 ## 0.6.1 (2026-11-27)
 
 - Transcribed words have `ctc_match`: false when the CTC head's greedy text for the chunk doesn't
