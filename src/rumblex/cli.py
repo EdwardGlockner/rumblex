@@ -192,14 +192,14 @@ def _check_args(args) -> str | None:
     if args.language is not None:
         args.language = args.language.strip() or None
     if args.language is not None:
-        from rumblex.transcriber import language_name
+        from rumblex.transcriber import EXTRA_LANGUAGE_CODE_TO_NAME, language_name
 
         try:
             language_name(args.language)
         except ValueError:
             from transformers.models.qwen3_asr.processing_qwen3_asr import LANGUAGE_CODE_TO_NAME
 
-            codes = ", ".join(sorted(LANGUAGE_CODE_TO_NAME))
+            codes = ", ".join(sorted({**LANGUAGE_CODE_TO_NAME, **EXTRA_LANGUAGE_CODE_TO_NAME}))
             return f"unsupported language {args.language!r}; use a language name or one of: {codes}"
     return None
 
