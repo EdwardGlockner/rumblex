@@ -194,6 +194,13 @@ def test_resolve_dtype():
         resolve_dtype("int8")
 
 
+def test_default_dtype_mps():
+    from rumblex.transcriber import default_dtype
+
+    assert default_dtype("mps") == torch.bfloat16
+    assert default_dtype("cpu") == torch.float32
+
+
 def test_batch_size_must_be_positive():
     from rumblex.transcriber import RumbleTranscriber
 
