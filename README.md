@@ -180,7 +180,8 @@ words, i.e. `rumblex.align` against WhisperX's aligner ([docs/fabench_eval.md](d
 | starts and ends within 20 ms (F1) | 0.54 | 0.36 | 0.28 |
 
 The head was fitted on read English and has seen no Buckeye data. Aligners built on phone models still do
-better than either tool on this benchmark; see FA-Bench's leaderboard.
+better than either tool on this benchmark; see the
+[FA-Bench leaderboard](https://olewave.com/en/leaderboard/fa-bench).
 
 On LibriSpeech test-clean, against Montreal Forced Aligner references rather than human labels, the head
 took the start error from 50 to 20 ms and the end error from 54 to 31 ms
