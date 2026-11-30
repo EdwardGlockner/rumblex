@@ -183,6 +183,13 @@ Read this with care:
   get.
 - WhisperX end to end is not in their table, and `whisperx_asr` has not been run here.
 
+One of their rows was re-run here as a check that our setup scores like theirs. Parakeet-TDT 0.6b v3 on
+the same test split, 2026-11-30, GTX 1070, through the transformers port and not FA-Bench's own recipe
+for it: F1 0.155 and WER 11.4% over 4,513 utterances, 64 of them with no output. Their row has 0.156 and
+11.0%. The F1 agrees, which supports reading their column as the test split and the two rows as
+comparable. The WER is 0.4 points higher here; the port and the missing outputs may account for it, and
+that was not looked into.
+
 Background and how to run it:
 
 FA-Bench scores tools in two ways. Track 1, above, hands the tool the audio and the correct words and
