@@ -1,5 +1,6 @@
 """Command line: `rumblex audio.mp4 --output_format srt json`, and `rumblex serve` for an OpenAI-compatible
-transcription server (rumblex.server).
+transcription server (rumblex.server), and `rumblex stream` to stream a file as if it were live
+(rumblex.stream, experimental).
 
 Flags follow WhisperX where the meaning is the same (--model, --device, --batch_size, --compute_type,
 --language, --output_dir, --output_format, --max_line_width, --max_line_count, --highlight_words,
@@ -52,7 +53,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="rumblex",
         description="Transcribe audio/video with word timestamps.",
-        epilog="rumblex serve --help: run an OpenAI-compatible transcription server instead.",
+        epilog="rumblex serve --help: run an OpenAI-compatible transcription server instead. "
+        "rumblex stream --help: stream a file (experimental).",
     )
     p.add_argument("audio", nargs="+", help="audio or video files (anything ffmpeg reads)")
     p.add_argument("--version", action="version", version=f"rumblex {__version__}")
@@ -283,6 +285,140 @@ def serve_main(
     return 0
 
 
+def build_stream_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="rumblex stream",
+        description="Experimental: stream a file as if it were live audio and print the text as it settles "
+        "(final, committed, tentative). See docs/streaming.md.",
+    )
+    p.add_argument("audio", help="audio or video file (anything ffmpeg reads)")
+    p.add_argument("--version", action="version", version=f"rumblex {__version__}")
+    p.add_argument("--step", type=_positive(float), default=1.12,
+                   help="seconds of audio between updates; measured: 1.12 and 0.64 (default: %(default)s)")  # fmt: skip
+    p.add_argument("--fast", action="store_true",
+                   help="don't wait for real time; run each update as soon as the last one is done")  # fmt: skip
+    p.add_argument("--jsonl", action="store_true", help="print each update as a line of JSON")
+    m = p.add_argument_group("model")
+    m.add_argument("--model", default="Reson8/Rumble-2-Flash",
+                   help="Hugging Face repo id or local folder (default: %(default)s)")  # fmt: skip
+    m.add_argument("--device", default=None, help="cuda, cuda:1, mps, cpu (default: cuda if available)")
+    m.add_argument("--compute_type", default=None, choices=["float32", "float16", "bfloat16"],
+                   help="default: bfloat16 on Ampere+ GPUs and mps, float32 otherwise")  # fmt: skip
+    t = p.add_argument_group("transcription")
+    t.add_argument("--language", default=None,
+                   help="force a language (name or ISO code); default: detect, then keep")  # fmt: skip
+    t.add_argument("--no_digits", action="store_true", help="write numbers as words")
+    t.add_argument("--filler", action="store_true", help="keep fillers like 'uh', 'um'")
+    t.add_argument("--no_verbatim", action="store_true", help="collapse repeated words")
+    return p
+
+
+def _make_streamer(args):
+    """A Streamer on a freshly loaded model. Separate so tests can swap in a fake backend."""
+    from rumblex.stream import Streamer
+    from rumblex.transcriber import RumbleTranscriber
+
+    _quiet_libraries()
+    tr = RumbleTranscriber(args.model, device=args.device, dtype=args.compute_type, batch_size=1)
+    return Streamer(
+        tr, step=args.step, language=args.language, digits=not args.no_digits, filler=args.filler,
+        verbatim=not args.no_verbatim,
+    )  # fmt: skip
+
+
+def stream_main(argv: Sequence[str], make_streamer: Callable = _make_streamer) -> int:
+    """`rumblex stream`: feed a file at real-time pace (or as fast as possible with --fast)."""
+    import json
+    from dataclasses import asdict
+
+    import numpy as np
+    from rich.console import Console
+    from rich.live import Live
+    from rich.text import Text
+
+    from rumblex.audio import SAMPLE_RATE, load_audio
+    from rumblex.stream import MEASURED_STEPS
+
+    args = build_stream_parser().parse_args(argv)
+    console = Console(stderr=True, soft_wrap=True)
+    if not Path(args.audio).is_file():
+        console.print(f"[red]error:[/red] not found: {args.audio}", markup=True, highlight=False)
+        return 2
+    if args.language is not None:
+        args.language = args.language.strip() or None
+    if args.step < min(MEASURED_STEPS):
+        console.print(f"[yellow]warning:[/yellow] steps below {min(MEASURED_STEPS)} s were not tested here; "
+                      "at 320 ms the streamed WER was about 1.3x offline in the measurements behind "
+                      "docs/streaming.md")  # fmt: skip
+    audio = load_audio(args.audio)
+    try:
+        with console.status(f"loading {args.model}"):
+            streamer = make_streamer(args)
+    except Exception as e:  # noqa: BLE001 - a load failure gets a message and a hint, not a traceback
+        console.print(f"[red]error:[/red] could not load the model: {type(e).__name__}: {e}", markup=True,
+                      highlight=False)  # fmt: skip
+        hint = _load_error_hint(e)
+        if hint:
+            console.print(hint, markup=False, highlight=False)
+        return 2
+
+    out = Console(soft_wrap=True, highlight=False)
+    live_view = not args.jsonl and out.is_terminal
+    final: list[str] = []
+    events = []
+
+    def show(ev, live=None) -> None:
+        events.append(ev)
+        final.append(ev.final)
+        if args.jsonl:
+            print(json.dumps(asdict(ev), ensure_ascii=False), flush=True)
+        elif live is not None:
+            view = Text("".join(final).lstrip()[-(out.width * 6) :])
+            view.append(ev.committed, style="bold")
+            view.append(ev.tentative, style="dim")
+            view.append(f"\n{ev.time:.1f} s, update {ev.update_ms:.0f} ms, window {ev.window:.1f} s",
+                        style="cyan")  # fmt: skip
+            live.update(view, refresh=True)
+        else:
+            print(
+                f"{ev.time:8.2f}s {ev.update_ms:6.0f} ms | {ev.final}|{ev.committed}|{ev.tentative}",
+                flush=True,
+            )
+
+    def run(live=None) -> None:
+        n = round(args.step * SAMPLE_RATE)
+        start, pos = time.perf_counter(), 0
+        while pos < len(audio):
+            target = min(len(audio), pos + n)
+            if not args.fast:
+                wait = target / SAMPLE_RATE - (time.perf_counter() - start)
+                if wait > 0:
+                    time.sleep(wait)
+                # audio that "arrived" while the last update ran is fed too, so a slow update is caught up
+                target = min(len(audio), max(target, int((time.perf_counter() - start) * SAMPLE_RATE)))
+            for ev in streamer.feed(audio[pos:target]):
+                show(ev, live)
+            pos = target
+        show(streamer.finish(), live)
+
+    if live_view:
+        with Live(console=out, auto_refresh=False, transient=True) as live:
+            run(live)
+    else:
+        run()
+    if not args.jsonl:
+        if live_view:
+            out.print("".join(final).strip())
+        ms = np.array([e.update_ms for e in events[:-1]] or [0.0])
+        console.print(
+            f"{len(events)} updates; update time median {np.median(ms):.0f} ms, p90 "
+            f"{np.percentile(ms, 90):.0f} ms, {int((ms > args.step * 1000).sum())} slower than the step; "
+            f"longest window {max(e.window for e in events):.1f} s",
+            highlight=False,
+        )
+    return 0
+
+
 def _importable(name: str) -> bool:
     import importlib.util
 
@@ -293,6 +429,8 @@ def main(argv: Sequence[str] | None = None, load_pipeline: Callable = _load_pipe
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["serve"]:
         return serve_main(argv[1:], load_pipeline)
+    if argv[:1] == ["stream"]:
+        return stream_main(argv[1:])
     args = build_parser().parse_args(argv)
     # Imported here, not at the top: they pull in torch, which would make --help and --version slow.
     from rich.console import Console

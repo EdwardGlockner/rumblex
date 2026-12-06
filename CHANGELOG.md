@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Experimental streaming: `rumblex stream file --step 1.12` and `rumblex.stream.Streamer`. Each update
+  re-decodes a window of at most about 17 s after the committed text, and the window is cut with the CTC
+  head. Events carry final, committed and tentative text. Method and measurements:
+  `docs/streaming.md`.
+
 ## 0.6.2 (2026-11-30)
 
 Four fixes contributed by Mohammed Lubbad (#2, #4, #5, #6).
