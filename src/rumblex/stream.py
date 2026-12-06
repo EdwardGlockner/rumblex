@@ -35,7 +35,7 @@ from rumblex.audio import SAMPLE_RATE
 if TYPE_CHECKING:
     from rumblex.transcriber import RumbleTranscriber
 
-# The rule measured in rumble-lab (docs/streaming.md). Not options: other values were not measured.
+# The measured rule (docs/streaming.md). Not options: other values were not measured.
 TRIGGER_S = 16.0  # check for a cut after an update whose window is longer than this
 KEEP_S = 8.0  # cut at the committed word nearest this many seconds before the window end
 MIN_INTO_S = 1.0  # the cut word starts at least this far into the window

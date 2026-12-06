@@ -93,7 +93,8 @@ def offline_text(seconds: float, backend: FakeBackend | None = None) -> str:
 
 
 def reference_stream(backend, audio, step):
-    """rumble-lab's scripts/stream_long.py loop (lines 152-183), with the backend in place of the model."""
+    """The update loop written out plainly, as a reference for Streamer: a separate implementation of the
+    same rule, with the backend in place of the model."""
     final, committed, prev, base = [], [], None, 0
     dur = len(audio) / SAMPLE_RATE
     n = math.ceil(dur / step - 1e-9)
