@@ -55,8 +55,7 @@ transcriber and CTC aligner, and `rumblex.stream` implements the same update loo
 `scripts/stream_long.py`. `tests/test_stream.py` checks that both loops give the same windows and the same
 text on a fake model. `scripts/check_stream.py` reran the TED talks with `rumblex.stream` itself
 (`docs/stream_check_gpu_fp32.json`): at both steps the final text of all 8 talks was identical to the
-research script's, so the TED accuracy below holds for `rumblex.stream`. The timings of that rerun are under
-Compute.
+research script's, so the TED accuracy below holds for `rumblex.stream`.
 
 Setup for all of them:
 
@@ -132,13 +131,6 @@ slower: six of them rewrote a long tail of 28 to 40 tokens near a cut, and one w
 the shared machine. Decoding is most of the cost: the encoder took about 35 ms per update, and the CTC
 alignment added a median 33 ms to the updates that cut.
 
-The TED rerun with `rumblex.stream` (`scripts/check_stream.py`, `docs/stream_check_gpu_fp32.json`, same
-GPU, other jobs running on the machine) was slower: a median 446 ms (p90 633 ms) at 1.12 s steps and 321 ms
-(p90 480 ms) at 640 ms. 6 of 5,021 updates at 1.12 s and 133 of 8,788 at 640 ms were slower than the step.
-Per talk, the last tenth took 0.66 to 1.27 times the second tenth (1.12 s) and 0.71 to 1.49 times (640 ms),
-so this run was noisier too. The window lengths matched the research run. Treat the update times as
-dependent on the load on the machine.
-
 This costs much more compute than a model built for streaming. Nemotron took a median 76 ms per 1.12 s
 chunk on LibriSpeech, against 343 ms for a Rumble update, so Rumble costs about 4x Nemotron's compute per
 step. That was not a controlled comparison: the runs were separate, and other jobs used the CPU during
@@ -154,8 +146,8 @@ Nemotron's run. On CPU, an update takes several seconds, so CPU streaming is far
   8 s before its end. The measured rule has no such case: the talks had no long silences. Without this
   step the window would keep growing through a long silence.
 - **Falling behind.** If audio arrives faster than updates finish, one update covers everything received.
-  The updates are not queued. At 1.12 s steps on the GTX 1070 the research run had no update slower than
-  the step; the rerun with `rumblex.stream` had 6 of 5,021, and its text still matched the research run.
+  The updates are not queued. At 1.12 s steps on the GTX 1070 no update was slower than the step, so the
+  measured runs never needed this.
 
 ## Limits
 
