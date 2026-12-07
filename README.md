@@ -35,6 +35,7 @@ of them; I've benchmarked 13 (below). You can try it in the browser with the
 - Optional per-word speaker labels via pyannote.
 - JSON, SRT, VTT (optionally with karaoke tags), TSV and TXT.
 - An OpenAI-compatible server (`rumblex serve`).
+- Streaming (`rumblex stream`): text as it settles, from re-decoding a short window.
 
 ![word timestamps and speaker labels played back over the audio](docs/words.gif)
 
@@ -115,6 +116,22 @@ and run `hf auth login`. rumblex turns off pyannote's telemetry unless you set
 tools built on it can use rumblex by changing the base URL (`pip install "rumblex[server]"`). It listens on
 127.0.0.1 unless you pass `--host`; set `--api_key` before exposing it. Formats and a client example:
 [docs/server.md](docs/server.md).
+
+**Streaming.** `rumblex stream talk.wav --step 1.12` feeds a file at real-time pace and
+prints the text as it settles: tentative, then committed once two updates agree, then final once the
+window moves past it. Every update re-encodes a window of at most about 17 s and decodes after the
+committed text. The window is cut with the CTC head, so update time doesn't grow over a long recording.
+The method and all numbers are in [docs/streaming.md](docs/streaming.md), measured on a GTX 1070 with
+`scripts/stream_eval.py` and `scripts/nemotron_stream.py`:
+
+- **Accuracy.** At 1.12 s steps the streamed WER was 0.92–1.03× offline on 100 LibriSpeech and 100 AMI
+  utterances, and 0.98× on 8 TED talks (94 min).
+- **Against a streaming model.** It had lower WER than `nvidia/nemotron-3.5-asr-streaming-0.6b` at 1.12 s:
+  1.46 / 8.16 / 2.47% against 2.41 / 10.58 / 4.21% on LibriSpeech / AMI / TED.
+- **Latency.** A word was committed a median of about 1.9 s after it was spoken at 1.12 s steps (p90
+  2.5 s), and about 1.1 s at 640 ms (p90 1.5–1.7 s). Nemotron's words were final about 1.1 s sooner.
+- **Compute.** It costs more than a streaming model: an update took a median 274 ms (p90 360 ms) on the
+  talks, 3 to 4× Nemotron's compute per step, because nothing is cached. On CPU it is far from real time.
 
 ## Compared with WhisperX
 
@@ -220,6 +237,8 @@ Model details: [docs/model_inspection.md](docs/model_inspection.md).
 - Hotwords were measured on English earnings calls with one list. They don't work with the vLLM backend
   or the server yet.
 - vLLM needs Linux and a GPU vLLM supports.
+- Streaming was measured on English only, reads files rather than a microphone,
+  and has no hotwords, word timestamps or vLLM.
 
 ## Development
 

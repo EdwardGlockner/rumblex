@@ -41,7 +41,8 @@ vllm = ["openai"]  # the client side; vLLM itself runs wherever the server is
 server = ["fastapi>=0.115", "uvicorn>=0.30", "python-multipart>=0.0.9"]  # rumblex serve
 # ruff is pinned: its default rule set changes between releases.
 dev = ["pytest", "ruff==0.17.6", "jiwer", "pyarrow", "whisper-normalizer",
-       "fastapi>=0.115", "python-multipart>=0.0.9", "httpx", "openai"]
+       "fastapi>=0.115", "python-multipart>=0.0.9", "httpx", "openai",
+       "librosa"]  # librosa: Nemotron's feature extractor in scripts/nemotron_stream.py
 
 [project.urls]
 Homepage = "https://github.com/EdwardGlockner/rumblex"
@@ -91,4 +92,5 @@ src = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: loads the real model on CPU (about a minute); deselect with -m 'not slow'"]
 filterwarnings = ["ignore:path is deprecated:DeprecationWarning:silero_vad"]  # inside silero-vad, not ours

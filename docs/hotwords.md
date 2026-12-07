@@ -98,9 +98,8 @@ It is 6,286 tokens of prompt, WER goes to 24.13% and decoding takes 5.6 times as
 Speed: decoding took 518.0 s without hotwords and 525.2 s with them (real-time factor 0.0390 and 0.0396).
 The logits processor itself took 69.3 ms per clip on the host. Compiling the list took 1.32 s.
 
-More lists are measured in [rumble-bias](https://github.com/EdwardGlockner/rumble-bias) with the same
-biasing: a second list for these calls and two medical sets, where it also gains recall for a small WER
-cost. That repository also has two variants that use the CTC head to choose which entries to bias.
+Further reading: [rumble-bias](https://github.com/EdwardGlockner/rumble-bias) is the research project
+this biasing came from, with more lists and variants that use the CTC head to choose which entries to bias.
 
 ## Limits
 
@@ -109,8 +108,6 @@ cost. That repository also has two variants that use the CTC head to choose whic
 - The list was built from the references. A list that comes from somewhere else (slides, a CRM export)
   will cover fewer of the words that are said, and gain less.
 - Nothing above 1,013 entries was measured. The warning above 2,000 is a caution, not a measured limit.
-  During development I also tried general term lists of ten thousand entries and more, and they made
-  transcripts worse; those runs are in rumble-bias too.
 - The bonus was not tuned on this data. It is fixed at 2.
 - Hotwords need the default backend. They are not available with `--vllm_url`, in `rumblex serve`, or
   with `--text` (which doesn't decode).
