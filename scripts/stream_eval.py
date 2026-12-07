@@ -63,8 +63,12 @@ class Timer:
         return round(ms, 2)
 
 
-def stream_clip(model: RumbleTranscriber, enc: Timer, audio: np.ndarray, step: float, keep_hyp: bool) -> dict:
-    s = Streamer(model, step=step, **OPTIONS)
+def stream_clip(model: RumbleTranscriber, enc: Timer, audio: np.ndarray, step: float, keep_hyp: bool,
+                options: dict = OPTIONS) -> dict:  # fmt: skip
+    """Stream one clip. With `options["language"]` None the language is detected, and each update also
+    saves the language the streamer has settled on so far (None until it has)."""
+    s = Streamer(model, step=step, **options)
+    detecting = options.get("language") is None
     align = Timer(s.backend.token_onsets, enc.dev)
     s.backend.token_onsets = align
     n = round(step * SAMPLE_RATE)
@@ -79,6 +83,9 @@ def stream_clip(model: RumbleTranscriber, enc: Timer, audio: np.ndarray, step: f
              "committed_chars": len((final_so_far + ev.committed).lstrip())}  # fmt: skip
         if keep_hyp:
             r["hyp"] = (final_so_far + ev.committed + ev.tentative).strip()
+            r["window_text"] = bool((ev.committed + ev.tentative).strip())
+        if detecting:
+            r["language"] = s.language
         return r
 
     enc.take()
