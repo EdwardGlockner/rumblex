@@ -1,4 +1,4 @@
-# Streaming (experimental)
+# Streaming
 
 `rumblex stream` and `rumblex.stream.Streamer` turn Rumble-2-Flash, an offline model, into a streaming
 one without changing the model. The text comes in three parts:
@@ -153,7 +153,6 @@ several seconds, so CPU streaming is far from real time.
 
 ## Limits
 
-- Experimental. The API may change.
 - The measurements are English only: read speech, meetings and prepared talks, on one GPU.
 - There's no microphone input yet; `rumblex stream` reads a file and feeds it at real-time pace.
 - No KV cache or encoder cache, no vLLM, no hotwords or prompt, no word timestamps in the stream.

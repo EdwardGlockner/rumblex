@@ -1,6 +1,6 @@
 """Command line: `rumblex audio.mp4 --output_format srt json`, and `rumblex serve` for an OpenAI-compatible
 transcription server (rumblex.server), and `rumblex stream` to stream a file as if it were live
-(rumblex.stream, experimental).
+(rumblex.stream).
 
 Flags follow WhisperX where the meaning is the same (--model, --device, --batch_size, --compute_type,
 --language, --output_dir, --output_format, --max_line_width, --max_line_count, --highlight_words,
@@ -54,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="rumblex",
         description="Transcribe audio/video with word timestamps.",
         epilog="rumblex serve --help: run an OpenAI-compatible transcription server instead. "
-        "rumblex stream --help: stream a file (experimental).",
+        "rumblex stream --help: stream a file as if it were live.",
     )
     p.add_argument("audio", nargs="+", help="audio or video files (anything ffmpeg reads)")
     p.add_argument("--version", action="version", version=f"rumblex {__version__}")
@@ -288,7 +288,7 @@ def serve_main(
 def build_stream_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="rumblex stream",
-        description="Experimental: stream a file as if it were live audio and print the text as it settles "
+        description="Stream a file as if it were live audio and print the text as it settles "
         "(final, committed, tentative). See docs/streaming.md.",
     )
     p.add_argument("audio", help="audio or video file (anything ffmpeg reads)")

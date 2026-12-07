@@ -1,4 +1,4 @@
-"""Experimental streaming transcription: re-decode a growing window, commit what two updates agree on.
+"""Streaming transcription: re-decode a growing window, commit what two updates agree on.
 
 Rumble-2-Flash is an offline model; this streams it without changing it. Every `step` seconds of audio,
 an update encodes the current window `audio[base:now]` from scratch and decodes greedily after the

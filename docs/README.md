@@ -43,7 +43,7 @@ repository. Re-running those scripts on v0.1.0 will not reproduce every number e
 | [bench_2026-11-22_rtx4090_languages](bench_2026-11-22_rtx4090_languages/README.md) | FLEURS in 13 languages, rumblex vs WhisperX: WER under both scorings, speed, CTC alignment coverage | `scripts/runpod_languages.sh` |
 | [bench_2026-11-27_rtx4090_qwen_aligner](bench_2026-11-27_rtx4090_qwen_aligner/README.md) | `rumblex.align` 0.6.1 vs Qwen3-ForcedAligner-0.6B on LibriSpeech: word times, speed, memory | `scripts/runpod_qwen_aligner.sh`, `scripts/eval_qwen_aligner.py` |
 | [bench_2026-11-23_a40_logprobs](bench_2026-11-23_a40_logprobs/README.md) | vLLM returns a decoder log-prob for every token, matching the transformers backend's | `scripts/runpod_logprobs.sh` |
-| [streaming.md](streaming.md) | Experimental streaming: the method, and its accuracy, latency and cost against offline and against Nemotron streaming, on the GTX 1070 | `scripts/stream_eval.py`, `scripts/nemotron_stream.py`, `scripts/stream_report.py` |
+| [streaming.md](streaming.md) | Streaming: the method, and its accuracy, latency and cost against offline and against Nemotron streaming, on the GTX 1070 | `scripts/stream_eval.py`, `scripts/nemotron_stream.py`, `scripts/stream_report.py` |
 | [stream_eval_gtx1070.json](stream_eval_gtx1070.json) | `rumblex.stream` and Nemotron streaming on 100 LibriSpeech and 100 AMI utterances and 8 TED-LIUM talks: WER, word latency, update times, window lengths | `scripts/stream_report.py` on the runs of `scripts/stream_eval.py` and `scripts/nemotron_stream.py` (2026-12-07) |
 | [server.md](server.md) | `rumblex serve`: the OpenAI-compatible endpoint, its formats and flags | |
 | [runpod_session.md](runpod_session.md) | How to run the benchmark scripts on a rented GPU | |
