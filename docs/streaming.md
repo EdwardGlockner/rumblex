@@ -9,9 +9,18 @@ one without changing the model. The text comes in three parts:
   the model's input.
 
 ```bash
-rumblex stream talk.wav --step 1.12 --language en           # real-time pace, live view in a terminal
+rumblex stream --mic --language en                          # live from the default microphone; Ctrl+C to stop
+rumblex stream talk.wav --step 1.12 --language en           # a file at real-time pace, live view in a terminal
 rumblex stream talk.wav --step 0.64 --fast --jsonl > ev.jsonl  # as fast as possible, one JSON line per update
 ```
+
+The microphone needs `pip install "rumblex[mic]"` (sounddevice; on Linux also PortAudio, e.g.
+`apt install libportaudio2`). `--list_mics` lists the input devices and `--mic_device` picks one by index
+or by part of its name. `--seconds 60` stops after a minute of audio, and `--save_audio heard.wav` keeps
+what was streamed, so it can be transcribed offline afterwards for comparison. A device that won't run at
+16 kHz is recorded at its own rate and resampled. If an update takes longer than the step, the next one
+covers all the audio that came in meanwhile, so the text falls behind by at most one update instead of
+piling up.
 
 ```python
 import rumblex
@@ -154,7 +163,8 @@ several seconds, so CPU streaming is far from real time.
 ## Limits
 
 - The measurements are English only: read speech, meetings and prepared talks, on one GPU.
-- There's no microphone input yet; `rumblex stream` reads a file and feeds it at real-time pace.
+- The measurements below fed files. Microphone input goes through the same `Streamer`, but its accuracy
+  and latency on live speech were not measured.
 - No KV cache or encoder cache, no vLLM, no hotwords or prompt, no word timestamps in the stream.
 - One stream per loaded model; the streamer is not thread-safe.
 

@@ -302,9 +302,124 @@ def test_cli_dispatch_and_parser():
     from rumblex.cli import build_stream_parser
 
     a = build_stream_parser().parse_args(["x.wav"])
-    assert a.step == 1.12 and not a.fast and not a.jsonl and a.language is None
+    assert a.step == 1.12 and not a.fast and not a.jsonl and a.language is None and not a.mic
     with pytest.raises(SystemExit):
         build_stream_parser().parse_args(["x.wav", "--step", "0"])
+
+
+# --- the microphone, with a fake device --------------------------------------------------------------------
+
+
+class FakeMic:
+    """Hands out `audio` in blocks of `block_s`, then acts as if Ctrl+C was pressed (or, with
+    `endless`, keeps going so that --seconds has to stop it)."""
+
+    def __init__(self, audio, block_s=0.3, endless=False):
+        self.audio, self.n, self.endless = audio, round(block_s * SAMPLE_RATE), endless
+        self.pos, self.opened, self.closed = 0, False, False
+        self.name, self.overflows = "fake mic", 0
+
+    def __enter__(self):
+        self.opened = True
+        return self
+
+    def __exit__(self, *exc):
+        self.closed = True
+
+    def read(self):
+        if self.endless:
+            chunk = np.arange(self.pos, self.pos + self.n, dtype=np.float32)  # as talk_audio would continue
+        elif self.pos >= len(self.audio):
+            raise KeyboardInterrupt
+        else:
+            chunk = self.audio[self.pos : self.pos + self.n]
+        self.pos += self.n
+        return chunk
+
+
+def _run_mic(argv, mic, capsys):
+    from rumblex.cli import stream_main
+
+    def make(args):
+        return Streamer(step=args.step, language=args.language, backend=FakeBackend())
+
+    code = stream_main(["--mic", "--jsonl", "--language", "en", *argv], make, lambda args: mic)
+    return code, [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+
+
+def test_cli_mic_until_ctrl_c(tmp_path, capsys):
+    sf = pytest.importorskip("soundfile")
+    seconds = 20.0
+    mic = FakeMic(talk_audio(seconds))
+    saved = tmp_path / "heard.wav"
+    code, lines = _run_mic(["--save_audio", str(saved)], mic, capsys)
+    assert code == 0 and mic.opened and mic.closed
+    assert lines[-1]["done"] and lines[-1]["time"] == pytest.approx(seconds)
+    assert "".join(x["final"] for x in lines).strip() == offline_text(seconds)
+    assert any(x["trimmed"] for x in lines)  # the window was cut, as with a file
+    assert sf.info(str(saved)).frames == round(seconds * SAMPLE_RATE)
+
+
+def test_cli_mic_stops_after_seconds(tmp_path, capsys):
+    sf = pytest.importorskip("soundfile")
+    saved = tmp_path / "heard.wav"
+    code, lines = _run_mic(
+        ["--seconds", "3", "--save_audio", str(saved)], FakeMic(None, endless=True), capsys
+    )
+    assert code == 0 and lines[-1]["done"] and lines[-1]["time"] == pytest.approx(3.0)
+    assert sf.info(str(saved)).frames == 3 * SAMPLE_RATE
+    assert "".join(x["final"] for x in lines).strip() == offline_text(3.0)
+
+
+def test_cli_mic_catches_up_when_blocks_are_long(capsys):
+    # a slow update means the next read returns several steps of audio: one update covers all of it
+    code, lines = _run_mic([], FakeMic(talk_audio(12.0), block_s=3.0), capsys)
+    assert code == 0 and len(lines) == 4 + 1
+    assert [x["time"] for x in lines[:-1]] == pytest.approx([2.24, 5.6, 8.96, 11.2])
+
+
+def test_cli_mic_arguments(capsys, monkeypatch):
+    from rumblex.cli import stream_main
+
+    for argv in (["--jsonl"], ["x.wav", "--mic"], ["--mic", "--fast"]):
+        with pytest.raises(SystemExit):
+            stream_main(argv)
+    # without sounddevice: a message and exit code 2, before any model is loaded
+    import sys
+
+    monkeypatch.setitem(sys.modules, "sounddevice", None)
+
+    def no_model(args):
+        raise AssertionError("the model must not be loaded")
+
+    assert stream_main(["--mic"], no_model) == 2
+    assert stream_main(["--list_mics"]) == 2
+    assert 'pip install "rumblex[mic]"' in capsys.readouterr().err
+
+
+def test_mic_read_drains_and_resamples():
+    from rumblex.mic import Microphone, _device
+
+    assert _device("3") == 3 and _device("DGODO") == "DGODO" and _device(None) is None
+    mic = Microphone()  # not opened: blocks are put in its queue by hand, as PortAudio's callback would
+    for k in range(3):
+        mic._queue.put(np.full(800, k, np.float32))
+    assert mic.read().tolist() == [0.0] * 800 + [1.0] * 800 + [2.0] * 800
+
+    soxr = pytest.importorskip("soxr")
+    rate = 48000
+    mic._resampler = soxr.ResampleStream(rate, SAMPLE_RATE, 1, dtype="float32")
+    t = np.arange(2 * rate) / rate
+    tone = np.sin(2 * np.pi * 1000 * t).astype(np.float32)
+    out = []
+    for i in range(0, len(tone), 2400):  # 50 ms blocks, two per read
+        mic._queue.put(tone[i : i + 1200])
+        mic._queue.put(tone[i + 1200 : i + 2400])
+        out.append(mic.read())
+    out = np.concatenate(out)
+    assert abs(len(out) - 2 * SAMPLE_RATE) < 200  # the streaming resampler holds back a little at the end
+    spectrum = np.abs(np.fft.rfft(out[1000:17000]))
+    assert np.argmax(spectrum) * SAMPLE_RATE / 16000 == pytest.approx(1000, abs=2)
 
 
 # --- the real model, on CPU -------------------------------------------------------------------------------

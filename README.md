@@ -45,6 +45,7 @@ of them; I've benchmarked 13 (below). You can try it in the browser with the
 pip install rumblex
 pip install "rumblex[diarize]"   # with speaker labels
 pip install "rumblex[server]"    # for rumblex serve
+pip install "rumblex[mic]"       # for rumblex stream --mic
 ```
 
 Needs Python 3.11 or 3.12 and ffmpeg on `PATH`. On Windows, PyPI's torch is CPU-only, so for a GPU install
@@ -117,8 +118,9 @@ tools built on it can use rumblex by changing the base URL (`pip install "rumble
 127.0.0.1 unless you pass `--host`; set `--api_key` before exposing it. Formats and a client example:
 [docs/server.md](docs/server.md).
 
-**Streaming.** `rumblex stream talk.wav --step 1.12` feeds a file at real-time pace and
-prints the text as it settles: tentative, then committed once two updates agree, then final once the
+**Streaming.** `rumblex stream --mic` transcribes a microphone live (`pip install "rumblex[mic]"`), and
+`rumblex stream talk.wav --step 1.12` feeds a file at real-time pace. Both
+print the text as it settles: tentative, then committed once two updates agree, then final once the
 window moves past it. Every update re-encodes a window of at most about 17 s and decodes after the
 committed text. The window is cut with the CTC head, so update time doesn't grow over a long recording.
 The method and all numbers are in [docs/streaming.md](docs/streaming.md), measured on a GTX 1070 with
@@ -237,8 +239,8 @@ Model details: [docs/model_inspection.md](docs/model_inspection.md).
 - Hotwords were measured on English earnings calls with one list. They don't work with the vLLM backend
   or the server yet.
 - vLLM needs Linux and a GPU vLLM supports.
-- Streaming was measured on English only, reads files rather than a microphone,
-  and has no hotwords, word timestamps or vLLM.
+- Streaming was measured on English only, on files (live microphone input was not measured), and
+  has no hotwords, word timestamps or vLLM.
 
 ## Development
 
