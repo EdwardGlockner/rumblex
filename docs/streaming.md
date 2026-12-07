@@ -50,41 +50,39 @@ That language is then forced, and nothing is committed before it.
 
 ## Measured results
 
-These numbers come from a separate research repository (not public). Its scripts use rumblex's
-transcriber and CTC aligner, and `rumblex.stream` implements the same update loop as its
-`scripts/stream_long.py`. `tests/test_stream.py` checks that both loops give the same windows and the same
-text on a fake model. `scripts/check_stream.py` reran the TED talks with `rumblex.stream` itself
-(`docs/stream_check_gpu_fp32.json`): at both steps the final text of all 8 talks was identical to the
-research script's, so the TED accuracy below holds for `rumblex.stream`.
+All numbers below come from `docs/stream_eval_gtx1070.json`. `scripts/stream_eval.py` ran `rumblex.stream`
+and `scripts/nemotron_stream.py` ran the streaming model it is compared with, both on 2026-12-07 at commit
+`5563176` (gpushift jobs 662 and 663). `scripts/stream_report.py` scored both runs on CPU.
 
-Setup for all of them:
+Setup:
 
-- GTX 1070, float32, batch 1, on a shared machine.
+- GTX 1070, float32, batch 1, on a shared machine; torch 2.14.0, transformers 5.22.2.
 - English forced, `digits=False, filler=False, verbatim=True`.
-- Data: 100 LibriSpeech dev_clean and 100 AMI utterances (3 to 20 s each), and the 8 TED-LIUM long-form
-  validation talks (94 min).
+- Audio fed one step at a time as fast as the GPU allows. Latency adds each update's own compute time to
+  the audio time, as if the audio had come in real time.
+- Data (`scripts/stream_sets.py`): 100 LibriSpeech dev_clean and 100 AMI utterances of 3 to 20 s, and the
+  8 TED-LIUM long-form validation talks (94 min).
+- WER uses Whisper's English normaliser, pooled over the set. The TED reference is the talk's full
+  transcript.
 
 ### Accuracy against offline
 
-The final streamed text scored against the same model run offline. Short utterances were scored with the
-research repo's own normaliser. The TED talks were compared with rumblex's offline transcription of
-each talk, with the same options.
+The final streamed text against the same model run offline on the same audio, with the same options.
 
 | set | offline WER | 1.12 s steps | 640 ms steps |
 |---|---|---|---|
-| LibriSpeech dev_clean | 1.63% | 1.50% (0.92x) | 1.72% (1.05x) |
-| AMI | 7.09% | 7.36% (1.04x) | 7.54% (1.06x) |
-| TED, 8 talks | 2.59% | 2.47% (0.955x) | 2.54% (0.981x) |
+| LibriSpeech dev_clean | 1.59% | 1.46% (0.92x) | 1.68% (1.05x) |
+| AMI | 7.89% | 8.16% (1.03x) | 8.34% (1.06x) |
+| TED, 8 talks | 2.53% | 2.47% (0.98x) | 2.54% (1.00x) |
 
-At 320 ms steps the streamed WER was about 1.3x offline (1.34x and 1.32x on LibriSpeech and AMI). That is
-why only 1.12 s and 640 ms are documented here; the CLI warns below 640 ms. LibriSpeech at 1.63% is 38
-errors in 2,329 words, so the 0.92 ratio is 3 errors and is noise.
+At 320 ms steps the streamed WER was 1.35x offline on LibriSpeech and 1.29x on AMI. That is why only
+1.12 s and 640 ms are documented here; the CLI warns below 640 ms. LibriSpeech at 1.59% is 37 errors in
+2,326 words, so the 0.92 ratio is 3 errors and is noise.
 
 ### Against a streaming model
 
-`nvidia/nemotron-3.5-asr-streaming-0.6b` was run through its transformers port on the same data. Its
-chunks were 1.12 s and 560 ms, fed as on its model card. Both models were scored with Whisper's English
-normaliser, so the Rumble numbers differ slightly from the table above.
+`nvidia/nemotron-3.5-asr-streaming-0.6b` through its transformers port, on the same clips. Its chunks were
+1.12 s and 560 ms (lookahead 13 and 6), fed as on its model card.
 
 | set | Rumble, 1.12 s | Nemotron, 1.12 s | Rumble, 640 ms | Nemotron, 560 ms |
 |---|---|---|---|---|
@@ -92,26 +90,28 @@ normaliser, so the Rumble numbers differ slightly from the table above.
 | AMI | **8.16%** | 10.58% | **8.34%** | 10.17% |
 | TED, 8 talks | **2.47%** | 4.21% | **2.54%** | 4.37% |
 
-At 1.12 s the 95% bootstrap intervals of the differences were -1.55 to -0.40 (LibriSpeech), -3.71 to -1.15
-(AMI) and -2.12 to -1.21 (TED) points. Nemotron's offline WER was also higher than Rumble's on LibriSpeech
-and AMI, so the gap comes from the models more than from the streaming method.
+At 1.12 s the 95% bootstrap intervals of the differences (utterances, or talks for TED, resampled) were
+-1.55 to -0.40 (LibriSpeech), -3.74 to -1.16 (AMI) and -2.10 to -1.22 (TED) points. Offline, Nemotron's
+WER was also higher than Rumble's: 2.88% against 1.59% on LibriSpeech and 10.31% against 7.89% on AMI
+(not run on the talks). So the gap comes from the models more than from the streaming method.
 
 ### Latency
 
-A word's latency here is the time from the end of the word in the audio until its text is committed.
-That includes the update's own compute time. The table gives medians, with p90 in brackets. Word ends
-come from MFA on LibriSpeech and from rumblex's forced alignment of the reference on AMI and TED.
+A word's latency here is the time from the end of the word in the audio until its text is committed. The
+table gives medians, with p90 in brackets. Word ends come from MFA on LibriSpeech and from rumblex's forced
+alignment of the reference on AMI and TED. For Nemotron it is the end of the chunk after which the word
+was written, plus that chunk's compute time.
 
 | set | Rumble, 1.12 s | Rumble, 640 ms | Nemotron, 1.12 s | Nemotron, 560 ms |
 |---|---|---|---|---|
-| LibriSpeech | 1.87 s (2.48) | 1.10 s (1.49) | 0.80 s (1.29) | 0.50 s (0.81) |
-| AMI | 1.94 s (2.60) | 1.20 s (1.84) | 0.84 s (1.34) | 0.58 s (0.89) |
-| TED | 1.91 s (2.53) | 1.12 s (1.63) | 0.83 s (1.30) | 0.52 s (0.82) |
+| LibriSpeech | 1.86 s (2.51) | 1.10 s (1.54) | 0.72 s (1.22) | 0.47 s (0.75) |
+| AMI | 1.84 s (2.47) | 1.12 s (1.72) | 0.78 s (1.29) | 0.54 s (0.85) |
+| TED | 1.93 s (2.50) | 1.11 s (1.55) | 0.76 s (1.24) | 0.47 s (0.77) |
 
-Nemotron is about twice as fast to final text: its output is final as it is written, while a Rumble token
-waits for a second update to agree. The tentative text comes sooner. On LibriSpeech at 1.12 s, a word
-first appeared in its final form a median 0.83 s after it ended. Text becomes final, and leaves the
-window, about 8 to 16 s after it is spoken.
+At 1.12 s, Nemotron's words were final about 1.1 s sooner: its output is final as it is written, while a
+Rumble token waits for a second update to agree. The tentative text comes sooner. A word first appeared
+in its final form a median 0.96 s after it ended at 1.12 s steps (LibriSpeech and AMI), and 0.61 to
+0.66 s at 640 ms. Text becomes final, and leaves the window, about 8 to 16 s after it is spoken.
 
 ### Compute
 
@@ -119,22 +119,24 @@ Time per update on the GTX 1070, with nothing cached:
 
 | data | step | median | p90 |
 |---|---|---|---|
-| TED talks (3 to 22 min) | 1.12 s | 279 ms | 369 ms |
-| TED talks | 640 ms | 206 ms | 274 ms |
-| LibriSpeech utterances | 1.12 s | 343 ms | 450 ms |
-| AMI utterances | 1.12 s | 289 ms | 449 ms |
+| TED talks (3 to 22 min) | 1.12 s | 274 ms | 360 ms |
+| TED talks | 640 ms | 203 ms | 267 ms |
+| LibriSpeech utterances | 1.12 s | 301 ms | 535 ms |
+| AMI utterances | 1.12 s | 218 ms | 318 ms |
 
 On the talks the update time did not grow. Per talk, the median of the last tenth of the talk was 0.94 to
-1.10 times that of the second tenth. The window was never longer than 17.1 s (1.12 s steps) or 16.6 s
-(640 ms). No update at 1.12 s steps was slower than the step. At 640 ms, 7 of 8,796 updates were
-slower: six of them rewrote a long tail of 28 to 40 tokens near a cut, and one was most likely a stall on
-the shared machine. Decoding is most of the cost: the encoder took about 35 ms per update, and the CTC
-alignment added a median 33 ms to the updates that cut.
+1.13 times that of the second tenth at 1.12 s steps, and 0.90 to 1.07 at 640 ms. The window was never
+longer than 17.1 s (1.12 s steps) or 16.6 s (640 ms).
 
-This costs much more compute than a model built for streaming. Nemotron took a median 76 ms per 1.12 s
-chunk on LibriSpeech, against 343 ms for a Rumble update, so Rumble costs about 4x Nemotron's compute per
-step. That was not a controlled comparison: the runs were separate, and other jobs used the CPU during
-Nemotron's run. On CPU, an update takes several seconds, so CPU streaming is far from real time.
+At 1.12 s steps, 1 of 5,021 updates on the talks was slower than the step: it took 4.85 s, of which the
+encoder took 4.47 s against a median of 55 ms. At 640 ms, 4 of 8,788 were slower (at most 782 ms), two of
+them updates that cut. On the utterances, 1 of 1,391 updates at 1.12 s and 15 of 2,522 at 640 ms were
+slower than the step. Decoding is most of the cost: the encoder took a median 30 to 55 ms per update, and
+the CTC alignment added a median 33 ms to the updates that cut.
+
+This costs much more compute than a model built for streaming. Nemotron took a median 69 to 71 ms per
+1.12 s chunk, so a Rumble update costs about 3 to 4 times as much (218 to 301 ms). On CPU, an update takes
+several seconds, so CPU streaming is far from real time.
 
 ## What differs from the measured runs
 
@@ -146,8 +148,8 @@ Nemotron's run. On CPU, an update takes several seconds, so CPU streaming is far
   8 s before its end. The measured rule has no such case: the talks had no long silences. Without this
   step the window would keep growing through a long silence.
 - **Falling behind.** If audio arrives faster than updates finish, one update covers everything received.
-  The updates are not queued. At 1.12 s steps on the GTX 1070 no update was slower than the step, so the
-  measured runs never needed this.
+  The updates are not queued. The measured runs fed audio one step at a time and waited for each update,
+  so they never needed this.
 
 ## Limits
 
@@ -169,7 +171,7 @@ Nemotron's run. On CPU, an update takes several seconds, so CPU streaming is far
   - recovery after failed alignments;
   - silence;
   - language detection;
-  - the same windows and text as the research script's loop.
+  - the same windows and text as a plain reference loop.
 - **Real model.** The real model on CPU streams `samples/librispeech_mr_quilter.wav` at both steps, and
   the final text must equal `rumblex.transcribe` on the same audio. This test is marked `slow`. It is
   skipped unless the model is in the Hugging Face cache and `samples/` is present.
