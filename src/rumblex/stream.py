@@ -8,7 +8,9 @@ and the one before agree on, counted from the start, become committed.
 The window is kept short. After an update whose window is longer than 16 s, the committed tokens are
 force-aligned to that update's encoder states with the CTC head, and the window is cut at the onset of
 the committed word nearest 8 s before the window end (at least 1 s in, not the first word). The base moves
-to 0.16 s before that onset and the committed text before the cut becomes final.
+to 0.16 s before that onset and the committed text before the cut becomes final. In a pause, when no
+word can be cut and nothing new was heard for 10 s, all text becomes final and 8 s are kept; with no text
+at all, the same. Nothing is committed while the window is shorter than 3 s.
 
 So each update shows three parts of the text: final (out of the window, never changes), committed (in the
 window, never changes) and tentative (the rest of the latest hypothesis, may change). The method and its
@@ -40,6 +42,8 @@ TRIGGER_S = 16.0  # check for a cut after an update whose window is longer than 
 KEEP_S = 8.0  # cut at the committed word nearest this many seconds before the window end
 MIN_INTO_S = 1.0  # the cut word starts at least this far into the window
 MARGIN_S = 0.16  # the new window starts this long before the cut word's onset
+MIN_COMMIT_S = 3.0  # nothing is committed from a window shorter than this
+QUIET_S = 10.0  # a pause: all text committed and no committed word starts in the window's last QUIET_S
 MEASURED_STEPS = (1.12, 0.64)
 
 
@@ -284,11 +288,13 @@ class Streamer:
             if d.language is not None and d.language == self._detected:
                 self.language = d.language
             self._detected = d.language
-        if self.language is not None and self._prev is not None:
+        window_s = (end - self._base) / SAMPLE_RATE
+        # From a second or two of audio the model can make up a sentence, and two updates can agree on it;
+        # once committed it would steer the rest of the decoding, so short windows commit nothing.
+        if self.language is not None and self._prev is not None and window_s >= MIN_COMMIT_S:
             self._committed = cur[: common_prefix(self._prev, cur)]
         self._prev = cur
         self._last_end = end
-        window_s = (end - self._base) / SAMPLE_RATE
         final: list[int] = []
         trimmed = False
         if window_s > TRIGGER_S and not last:
@@ -303,8 +309,8 @@ class Streamer:
         """Cut the window after a long update. Returns (cut, tokens made final)."""
         assert self._prev is not None
         if not self._prev:
-            # Silence: no text in the window, so nothing to align. Not in the measured rule (the talks had
-            # no long silences); without it the window would grow for as long as the silence lasts.
+            # Silence: no text in the window, so nothing to align; without this the window would grow for
+            # as long as the silence lasts.
             self._move_base(end - round(KEEP_S * SAMPLE_RATE))
             return True, []
         if not self._committed:
@@ -314,6 +320,15 @@ class Streamer:
             return False, []
         cut = choose_cut(onsets, self.backend.word_starts(self._committed), window_s)
         if cut is None:
+            # A pause after speech: the cuts have left a few words at the start of the window, none of
+            # which can be cut, and nothing new has been heard since. Make them final and keep KEEP_S.
+            aligned = [o for o in onsets if o is not None]
+            if self._prev == self._committed and aligned and max(aligned) <= window_s - QUIET_S:
+                final = self._committed
+                self._final += final
+                self._committed, self._prev = [], []
+                self._move_base(end - round(KEEP_S * SAMPLE_RATE))
+                return True, final
             return False, []
         j, onset = cut
         final = self._committed[:j]

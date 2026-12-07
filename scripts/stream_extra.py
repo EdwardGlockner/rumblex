@@ -14,7 +14,7 @@ of the reference text; the TED excerpts have no reference). Per clip, step and v
 (`<out>/<set>_<k>_<step>_<forced|detect>.json`): as stream_eval.py, with the whole hypothesis after each
 update, and for detection the language the streamer had settled on after each update.
 
-A rerun skips the files that exist.
+A rerun skips the files that exist. `--variants forced` leaves out the runs with detection.
 
     gpushift submit --one --gpu 1070 --restartable -- python scripts/stream_extra.py --out data/stream_extra
 """
@@ -76,6 +76,7 @@ def main() -> None:
     ap.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--sets", nargs="+", default=list(stream_sets.EXTRA_SETS))
+    ap.add_argument("--variants", nargs="+", default=["forced", "detect"], choices=["forced", "detect"])
     ap.add_argument("--limit", type=int, default=None, help="smoke test: clips per set")
     ap.add_argument("--seconds", type=float, default=None, help="smoke test: cut every clip to this length")
     args = ap.parse_args()
@@ -100,6 +101,7 @@ def main() -> None:
             if not base.exists():
                 write_json(base, base_row(model, name, c))
             variants = {"forced": c["language"]} | ({"detect": None} if name in DETECT else {})
+            variants = {v: lang for v, lang in variants.items() if v in args.variants}
             for step in STEPS[name]:
                 for variant, lang in variants.items():
                     path = args.out / f"{name}_{k}_{step:g}_{variant}.json"

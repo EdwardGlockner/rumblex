@@ -12,7 +12,9 @@ from rumblex.audio import SAMPLE_RATE
 from rumblex.stream import (
     KEEP_S,
     MARGIN_S,
+    MIN_COMMIT_S,
     MIN_INTO_S,
+    QUIET_S,
     TRIGGER_S,
     Decoded,
     Streamer,
@@ -41,11 +43,12 @@ def talk_audio(seconds: float) -> np.ndarray:
 
 
 class FakeBackend:
-    def __init__(self, languages=None, fail_align=0, silent=False):
+    def __init__(self, languages=None, fail_align=0, silent=False, pause=None):
         self.calls: list[dict] = []
         self.languages = list(languages or [])
         self.fail_align = fail_align
         self.silent = silent
+        self.pause = pause  # (from, to) in seconds: no word starts in it
 
     def decode(self, audio, prefix, language):
         start_s, end_s = float(audio[0]) / SAMPLE_RATE, (float(audio[-1]) + 1) / SAMPLE_RATE
@@ -58,6 +61,9 @@ class FakeBackend:
         new = []
         i = first
         while START + i * GAP < end_s:
+            if self.pause and self.pause[0] <= START + i * GAP < self.pause[1]:
+                i += 1
+                continue
             if START + i * GAP + DUR + HEARD <= end_s:
                 new += word_tokens(i)
             else:
@@ -102,12 +108,16 @@ def reference_stream(backend, audio, step):
     for k in range(1, n + 1):
         end = min(round(k * step * SAMPLE_RATE), len(audio))
         d = backend.decode(audio[base:end], committed, "English")
-        if prev is not None:
+        window_s = (end - base) / SAMPLE_RATE
+        if prev is not None and window_s >= MIN_COMMIT_S:
             committed = d.tokens[: common_prefix(prev, d.tokens)]
         prev = d.tokens
-        window_s = (end - base) / SAMPLE_RATE
         ends.append((base, end))
-        if window_s > TRIGGER_S and k < n and committed:
+        if window_s <= TRIGGER_S or k == n:
+            continue
+        if not prev:  # silence
+            base = max(base, end - round(KEEP_S * SAMPLE_RATE))
+        elif committed:
             onsets = backend.token_onsets(d.states, committed)
             cp = None if onsets is None else choose_cut(onsets, backend.word_starts(committed), window_s)
             if cp is not None:
@@ -115,6 +125,12 @@ def reference_stream(backend, audio, step):
                 final += committed[:j]
                 committed, prev = committed[j:], prev[j:]
                 base += max(0, round((onset - MARGIN_S) * SAMPLE_RATE))
+            elif (
+                onsets and prev == committed and max(o for o in onsets if o is not None) <= window_s - QUIET_S
+            ):
+                final += committed  # a pause
+                committed, prev = [], []
+                base = max(base, end - round(KEEP_S * SAMPLE_RATE))
     return backend.text(final + prev).strip(), ends
 
 
@@ -144,10 +160,11 @@ def test_window_bounded_on_long_input(step):
 
 
 @pytest.mark.parametrize("step", [1.12, 0.64])
-def test_same_as_reference_loop(step):
+@pytest.mark.parametrize("pause", [None, (30.0, 75.0)])
+def test_same_as_reference_loop(step, pause):
     audio = talk_audio(95.0)
-    ref_text, ref_windows = reference_stream(FakeBackend(), audio, step)
-    backend = FakeBackend()
+    ref_text, ref_windows = reference_stream(FakeBackend(pause=pause), audio, step)
+    backend = FakeBackend(pause=pause)
     events = stream_array(Streamer(step=step, language="en", backend=backend), audio)
     windows = [(round(c["start"] * SAMPLE_RATE), round(c["end"] * SAMPLE_RATE)) for c in backend.calls]
     assert windows == ref_windows
@@ -173,16 +190,17 @@ def test_text_parts_add_up_and_committed_never_changes():
 
 def test_commit_is_agreement_of_two_updates():
     backend = FakeBackend()
-    s = Streamer(step=1.12, language="en", backend=backend)
-    audio = talk_audio(5.0)
-    n = round(1.12 * SAMPLE_RATE)
-    first = s.feed(audio[:n])[0]
-    assert first.committed == "" and first.tentative  # one update: nothing to agree with yet
-    second = s.feed(audio[n : 2 * n])[0]
-    assert second.committed == " w0x"  # w1 is half heard at 1.12 s and stable at 2.24 s
-    assert backend.calls[2 - 1]["prefix"] == []
-    s.feed(audio[2 * n : 3 * n])
-    assert backend.calls[2]["prefix"] == [10000, 10001]  # the committed tokens are passed on
+    s = Streamer(step=0.64, language="en", backend=backend)
+    audio = talk_audio(6.0)
+    n = round(0.64 * SAMPLE_RATE)
+    evs = [s.feed(audio[k * n : (k + 1) * n])[0] for k in range(5)]  # updates at 0.64 ... 3.2 s
+    assert evs[0].committed == "" and evs[0].tentative  # one update: nothing to agree with yet
+    # from 1.92 s on two updates agree on w0, but the window is shorter than MIN_COMMIT_S
+    assert MIN_COMMIT_S == 3.0 and all(e.committed == "" for e in evs[:4])
+    assert evs[4].committed == " w0x w1 w2 w3x"  # w4 is half heard at 2.56 s
+    assert all(c["prefix"] == [] for c in backend.calls[:5])
+    s.feed(audio[5 * n : 6 * n])
+    assert backend.calls[5]["prefix"] == [10000, 10001, 10002, 10004, 10006, 10007]  # passed on
 
 
 def test_feed_waits_for_a_step_and_catches_up():
@@ -227,6 +245,20 @@ def test_silence_keeps_the_window_bounded():
     )
     assert max(e.window for e in events) <= TRIGGER_S + 1.12 + 1e-6
     assert joined(events) == ""
+
+
+@pytest.mark.parametrize("step", [1.12, 0.64])
+def test_pause_after_speech_keeps_the_window_bounded(step):
+    # speech, 60 s with no words, speech: the words left at the start of the window can't be cut, so
+    # without the pause rule the window would grow through the whole pause
+    backend = FakeBackend(pause=(40.0, 100.0))
+    events = stream_array(Streamer(step=step, language="en", backend=backend), talk_audio(130.0))
+    # the last word can start up to about KEEP_S into the window, then QUIET_S must pass with no new word
+    assert max(e.window for e in events) <= KEEP_S + QUIET_S + 2 * step + 1e-6
+    assert max(e.window for e in events if not 40.0 < e.time < 100.0 + KEEP_S) <= TRIGGER_S + step + 1e-6
+    assert joined(events) == offline_text(130.0, FakeBackend(pause=(40.0, 100.0)))
+    paused = [e for e in events if 40.0 + QUIET_S + KEEP_S < e.time < 100.0]
+    assert paused and all(e.committed == e.tentative == "" for e in paused)
 
 
 def test_language_is_detected_then_forced():
