@@ -1,0 +1,181 @@
+{
+ "script": "scripts/bleep_coverage.py",
+ "run": {
+  "device": "cpu",
+  "compute_type": "float32",
+  "torch": "2.14.0+cu126",
+  "rumblex": "0.8.0"
+ },
+ "tolerance_ms": 20.0,
+ "rule": "smallest pad with covered >= 0.95 on dev_clean",
+ "sets": {
+  "dev_clean": {
+   "utterances": 100,
+   "ref_words": 1982,
+   "scored_words": 1918,
+   "pads": [
+    {
+     "pad_s": 0.0,
+     "covered": 0.4729,
+     "missed_ms_median": 21.0,
+     "missed_ms_p95": 117.1,
+     "spills": 0.1397,
+     "spill_ms_median": 2.0,
+     "spill_ms_p95": 31.0
+    },
+    {
+     "pad_s": 0.02,
+     "covered": 0.8066,
+     "missed_ms_median": 0.0,
+     "missed_ms_p95": 88.2,
+     "spills": 0.5355,
+     "spill_ms_median": 22.0,
+     "spill_ms_p95": 51.0
+    },
+    {
+     "pad_s": 0.04,
+     "covered": 0.8952,
+     "missed_ms_median": 0.0,
+     "missed_ms_p95": 68.0,
+     "spills": 0.8827,
+     "spill_ms_median": 42.0,
+     "spill_ms_p95": 71.0
+    },
+    {
+     "pad_s": 0.06,
+     "covered": 0.9249,
+     "missed_ms_median": 0.0,
+     "missed_ms_p95": 46.3,
+     "spills": 0.9593,
+     "spill_ms_median": 61.0,
+     "spill_ms_p95": 90.2
+    },
+    {
+     "pad_s": 0.08,
+     "covered": 0.9416,
+     "missed_ms_median": 0.0,
+     "missed_ms_p95": 26.3,
+     "spills": 0.9823,
+     "spill_ms_median": 81.0,
+     "spill_ms_p95": 110.0
+    },
+    {
+     "pad_s": 0.1,
+     "covered": 0.9604,
+     "missed_ms_median": 0.0,
+     "missed_ms_p95": 6.3,
+     "spills": 0.9875,
+     "spill_ms_median": 100.0,
+     "spill_ms_p95": 130.0
+    },
+    {
+     "pad_s": 0.15,
+     "covered": 0.9818,
+     "missed_ms_median": 0.0,
+     "missed_ms_p95": 0.0,
+     "spills": 0.9937,
+     "spill_ms_median": 145.0,
+     "spill_ms_p95": 178.2
+    },
+    {
+     "pad_s": 0.2,
+     "covered": 0.9917,
+     "missed_ms_median": 0.0,
+     "missed_ms_p95": 0.0,
+     "spills": 0.9974,
+     "spill_ms_median": 189.0,
+     "spill_ms_p95": 227.0
+    }
+   ]
+  },
+  "test_clean": {
+   "utterances": 200,
+   "ref_words": 4092,
+   "scored_words": 3987,
+   "pads": [
+    {
+     "pad_s": 0.0,
+     "covered": 0.4587,
+     "missed_ms_median": 22.0,
+     "missed_ms_p95": 155.4,
+     "spills": 0.1332,
+     "spill_ms_median": 1.0,
+     "spill_ms_p95": 31.0
+    },
+    {
+     "pad_s": 0.02,
+     "covered": 0.773,
+     "missed_ms_median": 0.0,
+     "missed_ms_p95": 123.7,
+     "spills": 0.5149,
+     "spill_ms_median": 21.0,
+     "spill_ms_p95": 51.0
+    },
+    {
+     "pad_s": 0.04,
+     "covered": 0.8683,
+     "missed_ms_median": 0.0,
+     "missed_ms_p95": 98.0,
+     "spills": 0.86,
+     "spill_ms_median": 41.0,
+     "spill_ms_p95": 71.0
+    },
+    {
+     "pad_s": 0.06,
+     "covered": 0.9004,
+     "missed_ms_median": 0.0,
+     "missed_ms_p95": 76.7,
+     "spills": 0.9496,
+     "spill_ms_median": 60.0,
+     "spill_ms_p95": 90.0
+    },
+    {
+     "pad_s": 0.08,
+     "covered": 0.9243,
+     "missed_ms_median": 0.0,
+     "missed_ms_p95": 55.7,
+     "spills": 0.9749,
+     "spill_ms_median": 80.0,
+     "spill_ms_p95": 110.0
+    },
+    {
+     "pad_s": 0.1,
+     "covered": 0.9418,
+     "missed_ms_median": 0.0,
+     "missed_ms_p95": 35.0,
+     "spills": 0.9834,
+     "spill_ms_median": 99.0,
+     "spill_ms_p95": 130.0
+    },
+    {
+     "pad_s": 0.15,
+     "covered": 0.9671,
+     "missed_ms_median": 0.0,
+     "missed_ms_p95": 0.0,
+     "spills": 0.9902,
+     "spill_ms_median": 145.0,
+     "spill_ms_p95": 178.0
+    },
+    {
+     "pad_s": 0.2,
+     "covered": 0.9797,
+     "missed_ms_median": 0.0,
+     "missed_ms_p95": 0.0,
+     "spills": 0.9947,
+     "spill_ms_median": 190.0,
+     "spill_ms_p95": 226.0
+    }
+   ]
+  }
+ },
+ "chosen_pad_s": 0.1,
+ "test_clean_at_chosen": {
+  "pad_s": 0.1,
+  "covered": 0.9418,
+  "missed_ms_median": 0.0,
+  "missed_ms_p95": 35.0,
+  "spills": 0.9834,
+  "spill_ms_median": 99.0,
+  "spill_ms_p95": 130.0
+ }
+}
