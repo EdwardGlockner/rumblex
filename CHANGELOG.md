@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `rumblex grep`, `rumblex cut` and `rumblex bleep`: find words and phrases in a transcript, cut audio or
+  video into clips at them (or join them with `--supercut`, or take them out with `--remove`), or cover
+  them with a tone or silence. Python: `rumblex.toolbox`. Matches are padded by 0.1 s, chosen on
+  LibriSpeech dev_clean; see `docs/toolbox.md`.
+
 ## 0.8.0 (2026-12-08)
 
 - `rumblex stream --mic`: live transcription from a microphone (`pip install "rumblex[mic]"`), with

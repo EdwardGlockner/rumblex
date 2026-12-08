@@ -54,7 +54,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="rumblex",
         description="Transcribe audio/video with word timestamps.",
         epilog="rumblex serve --help: run an OpenAI-compatible transcription server instead. "
-        "rumblex stream --help: transcribe a microphone live, or stream a file.",
+        "rumblex stream --help: transcribe a microphone live, or stream a file. "
+        "rumblex grep / cut / bleep --help: search, cut or bleep a file by its word times.",
     )
     p.add_argument("audio", nargs="+", help="audio or video files (anything ffmpeg reads)")
     p.add_argument("--version", action="version", version=f"rumblex {__version__}")
@@ -523,6 +524,10 @@ def main(argv: Sequence[str] | None = None, load_pipeline: Callable = _load_pipe
         return serve_main(argv[1:], load_pipeline)
     if argv[:1] == ["stream"]:
         return stream_main(argv[1:])
+    if argv[:1] in (["grep"], ["cut"], ["bleep"]):
+        from rumblex.cli_toolbox import toolbox_main
+
+        return toolbox_main(argv[0], argv[1:])
     args = build_parser().parse_args(argv)
     # Imported here, not at the top: they pull in torch, which would make --help and --version slow.
     from rich.console import Console

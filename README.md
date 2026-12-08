@@ -36,6 +36,7 @@ of them; I've benchmarked 13 (below). You can try it in the browser with the
 - JSON, SRT, VTT (optionally with karaoke tags), TSV and TXT.
 - An OpenAI-compatible server (`rumblex serve`).
 - Streaming (`rumblex stream`): text as it settles, from re-decoding a short window.
+- `rumblex grep`, `cut` and `bleep`: find, cut out or bleep words in audio and video by their times.
 
 ![word timestamps and speaker labels played back over the audio](docs/words.gif)
 
@@ -140,6 +141,19 @@ The method and all numbers are in [docs/streaming.md](docs/streaming.md), measur
   WER at 1.12 s and 1.39× at 640 ms. Streaming detection picked the wrong language on 7 to 17 of 100 AMI
   clips, so give `--language`. Words in the first 3 s of a stream are committed up to about 1.2 s later
   than before.
+
+**grep, cut, bleep.** Once a file has a JSON transcript (`rumblex talk.mp4 -f json`), these use its word
+times; without one they transcribe first. Video is kept.
+
+```bash
+rumblex grep "climate change" talk.json                  # times and context of each match
+rumblex cut talk.mp4 "climate change" --supercut all.mp4 # every match joined (or -o DIR, or --remove)
+rumblex bleep talk.mp4 --words swears.txt -o clean.mp4   # a tone over each listed word (or --mute)
+```
+
+Each match is padded by 0.1 s on both sides. On LibriSpeech test_clean, a range at that padding covered all
+but at most 20 ms of 94.2% of spoken words (MFA times), and reached a median 99 ms into a neighbouring word.
+Measured with `scripts/bleep_coverage.py`; details in [docs/toolbox.md](docs/toolbox.md).
 
 ## Compared with WhisperX
 
