@@ -12,7 +12,9 @@ from rumblex.audio import SAMPLE_RATE
 from rumblex.stream import (
     KEEP_S,
     MARGIN_S,
+    MIN_COMMIT_S,
     MIN_INTO_S,
+    QUIET_S,
     TRIGGER_S,
     Decoded,
     Streamer,
@@ -41,11 +43,12 @@ def talk_audio(seconds: float) -> np.ndarray:
 
 
 class FakeBackend:
-    def __init__(self, languages=None, fail_align=0, silent=False):
+    def __init__(self, languages=None, fail_align=0, silent=False, pause=None):
         self.calls: list[dict] = []
         self.languages = list(languages or [])
         self.fail_align = fail_align
         self.silent = silent
+        self.pause = pause  # (from, to) in seconds: no word starts in it
 
     def decode(self, audio, prefix, language):
         start_s, end_s = float(audio[0]) / SAMPLE_RATE, (float(audio[-1]) + 1) / SAMPLE_RATE
@@ -58,6 +61,9 @@ class FakeBackend:
         new = []
         i = first
         while START + i * GAP < end_s:
+            if self.pause and self.pause[0] <= START + i * GAP < self.pause[1]:
+                i += 1
+                continue
             if START + i * GAP + DUR + HEARD <= end_s:
                 new += word_tokens(i)
             else:
@@ -102,12 +108,16 @@ def reference_stream(backend, audio, step):
     for k in range(1, n + 1):
         end = min(round(k * step * SAMPLE_RATE), len(audio))
         d = backend.decode(audio[base:end], committed, "English")
-        if prev is not None:
+        window_s = (end - base) / SAMPLE_RATE
+        if prev is not None and window_s >= MIN_COMMIT_S:
             committed = d.tokens[: common_prefix(prev, d.tokens)]
         prev = d.tokens
-        window_s = (end - base) / SAMPLE_RATE
         ends.append((base, end))
-        if window_s > TRIGGER_S and k < n and committed:
+        if window_s <= TRIGGER_S or k == n:
+            continue
+        if not prev:  # silence
+            base = max(base, end - round(KEEP_S * SAMPLE_RATE))
+        elif committed:
             onsets = backend.token_onsets(d.states, committed)
             cp = None if onsets is None else choose_cut(onsets, backend.word_starts(committed), window_s)
             if cp is not None:
@@ -115,6 +125,12 @@ def reference_stream(backend, audio, step):
                 final += committed[:j]
                 committed, prev = committed[j:], prev[j:]
                 base += max(0, round((onset - MARGIN_S) * SAMPLE_RATE))
+            elif (
+                onsets and prev == committed and max(o for o in onsets if o is not None) <= window_s - QUIET_S
+            ):
+                final += committed  # a pause
+                committed, prev = [], []
+                base = max(base, end - round(KEEP_S * SAMPLE_RATE))
     return backend.text(final + prev).strip(), ends
 
 
@@ -144,10 +160,11 @@ def test_window_bounded_on_long_input(step):
 
 
 @pytest.mark.parametrize("step", [1.12, 0.64])
-def test_same_as_reference_loop(step):
+@pytest.mark.parametrize("pause", [None, (30.0, 75.0)])
+def test_same_as_reference_loop(step, pause):
     audio = talk_audio(95.0)
-    ref_text, ref_windows = reference_stream(FakeBackend(), audio, step)
-    backend = FakeBackend()
+    ref_text, ref_windows = reference_stream(FakeBackend(pause=pause), audio, step)
+    backend = FakeBackend(pause=pause)
     events = stream_array(Streamer(step=step, language="en", backend=backend), audio)
     windows = [(round(c["start"] * SAMPLE_RATE), round(c["end"] * SAMPLE_RATE)) for c in backend.calls]
     assert windows == ref_windows
@@ -173,16 +190,17 @@ def test_text_parts_add_up_and_committed_never_changes():
 
 def test_commit_is_agreement_of_two_updates():
     backend = FakeBackend()
-    s = Streamer(step=1.12, language="en", backend=backend)
-    audio = talk_audio(5.0)
-    n = round(1.12 * SAMPLE_RATE)
-    first = s.feed(audio[:n])[0]
-    assert first.committed == "" and first.tentative  # one update: nothing to agree with yet
-    second = s.feed(audio[n : 2 * n])[0]
-    assert second.committed == " w0x"  # w1 is half heard at 1.12 s and stable at 2.24 s
-    assert backend.calls[2 - 1]["prefix"] == []
-    s.feed(audio[2 * n : 3 * n])
-    assert backend.calls[2]["prefix"] == [10000, 10001]  # the committed tokens are passed on
+    s = Streamer(step=0.64, language="en", backend=backend)
+    audio = talk_audio(6.0)
+    n = round(0.64 * SAMPLE_RATE)
+    evs = [s.feed(audio[k * n : (k + 1) * n])[0] for k in range(5)]  # updates at 0.64 ... 3.2 s
+    assert evs[0].committed == "" and evs[0].tentative  # one update: nothing to agree with yet
+    # from 1.92 s on two updates agree on w0, but the window is shorter than MIN_COMMIT_S
+    assert MIN_COMMIT_S == 3.0 and all(e.committed == "" for e in evs[:4])
+    assert evs[4].committed == " w0x w1 w2 w3x"  # w4 is half heard at 2.56 s
+    assert all(c["prefix"] == [] for c in backend.calls[:5])
+    s.feed(audio[5 * n : 6 * n])
+    assert backend.calls[5]["prefix"] == [10000, 10001, 10002, 10004, 10006, 10007]  # passed on
 
 
 def test_feed_waits_for_a_step_and_catches_up():
@@ -227,6 +245,20 @@ def test_silence_keeps_the_window_bounded():
     )
     assert max(e.window for e in events) <= TRIGGER_S + 1.12 + 1e-6
     assert joined(events) == ""
+
+
+@pytest.mark.parametrize("step", [1.12, 0.64])
+def test_pause_after_speech_keeps_the_window_bounded(step):
+    # speech, 60 s with no words, speech: the words left at the start of the window can't be cut, so
+    # without the pause rule the window would grow through the whole pause
+    backend = FakeBackend(pause=(40.0, 100.0))
+    events = stream_array(Streamer(step=step, language="en", backend=backend), talk_audio(130.0))
+    # the last word can start up to about KEEP_S into the window, then QUIET_S must pass with no new word
+    assert max(e.window for e in events) <= KEEP_S + QUIET_S + 2 * step + 1e-6
+    assert max(e.window for e in events if not 40.0 < e.time < 100.0 + KEEP_S) <= TRIGGER_S + step + 1e-6
+    assert joined(events) == offline_text(130.0, FakeBackend(pause=(40.0, 100.0)))
+    paused = [e for e in events if 40.0 + QUIET_S + KEEP_S < e.time < 100.0]
+    assert paused and all(e.committed == e.tentative == "" for e in paused)
 
 
 def test_language_is_detected_then_forced():
@@ -302,9 +334,124 @@ def test_cli_dispatch_and_parser():
     from rumblex.cli import build_stream_parser
 
     a = build_stream_parser().parse_args(["x.wav"])
-    assert a.step == 1.12 and not a.fast and not a.jsonl and a.language is None
+    assert a.step == 1.12 and not a.fast and not a.jsonl and a.language is None and not a.mic
     with pytest.raises(SystemExit):
         build_stream_parser().parse_args(["x.wav", "--step", "0"])
+
+
+# --- the microphone, with a fake device --------------------------------------------------------------------
+
+
+class FakeMic:
+    """Hands out `audio` in blocks of `block_s`, then acts as if Ctrl+C was pressed (or, with
+    `endless`, keeps going so that --seconds has to stop it)."""
+
+    def __init__(self, audio, block_s=0.3, endless=False):
+        self.audio, self.n, self.endless = audio, round(block_s * SAMPLE_RATE), endless
+        self.pos, self.opened, self.closed = 0, False, False
+        self.name, self.overflows = "fake mic", 0
+
+    def __enter__(self):
+        self.opened = True
+        return self
+
+    def __exit__(self, *exc):
+        self.closed = True
+
+    def read(self):
+        if self.endless:
+            chunk = np.arange(self.pos, self.pos + self.n, dtype=np.float32)  # as talk_audio would continue
+        elif self.pos >= len(self.audio):
+            raise KeyboardInterrupt
+        else:
+            chunk = self.audio[self.pos : self.pos + self.n]
+        self.pos += self.n
+        return chunk
+
+
+def _run_mic(argv, mic, capsys):
+    from rumblex.cli import stream_main
+
+    def make(args):
+        return Streamer(step=args.step, language=args.language, backend=FakeBackend())
+
+    code = stream_main(["--mic", "--jsonl", "--language", "en", *argv], make, lambda args: mic)
+    return code, [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+
+
+def test_cli_mic_until_ctrl_c(tmp_path, capsys):
+    sf = pytest.importorskip("soundfile")
+    seconds = 20.0
+    mic = FakeMic(talk_audio(seconds))
+    saved = tmp_path / "heard.wav"
+    code, lines = _run_mic(["--save_audio", str(saved)], mic, capsys)
+    assert code == 0 and mic.opened and mic.closed
+    assert lines[-1]["done"] and lines[-1]["time"] == pytest.approx(seconds)
+    assert "".join(x["final"] for x in lines).strip() == offline_text(seconds)
+    assert any(x["trimmed"] for x in lines)  # the window was cut, as with a file
+    assert sf.info(str(saved)).frames == round(seconds * SAMPLE_RATE)
+
+
+def test_cli_mic_stops_after_seconds(tmp_path, capsys):
+    sf = pytest.importorskip("soundfile")
+    saved = tmp_path / "heard.wav"
+    code, lines = _run_mic(
+        ["--seconds", "3", "--save_audio", str(saved)], FakeMic(None, endless=True), capsys
+    )
+    assert code == 0 and lines[-1]["done"] and lines[-1]["time"] == pytest.approx(3.0)
+    assert sf.info(str(saved)).frames == 3 * SAMPLE_RATE
+    assert "".join(x["final"] for x in lines).strip() == offline_text(3.0)
+
+
+def test_cli_mic_catches_up_when_blocks_are_long(capsys):
+    # a slow update means the next read returns several steps of audio: one update covers all of it
+    code, lines = _run_mic([], FakeMic(talk_audio(12.0), block_s=3.0), capsys)
+    assert code == 0 and len(lines) == 4 + 1
+    assert [x["time"] for x in lines[:-1]] == pytest.approx([2.24, 5.6, 8.96, 11.2])
+
+
+def test_cli_mic_arguments(capsys, monkeypatch):
+    from rumblex.cli import stream_main
+
+    for argv in (["--jsonl"], ["x.wav", "--mic"], ["--mic", "--fast"]):
+        with pytest.raises(SystemExit):
+            stream_main(argv)
+    # without sounddevice: a message and exit code 2, before any model is loaded
+    import sys
+
+    monkeypatch.setitem(sys.modules, "sounddevice", None)
+
+    def no_model(args):
+        raise AssertionError("the model must not be loaded")
+
+    assert stream_main(["--mic"], no_model) == 2
+    assert stream_main(["--list_mics"]) == 2
+    assert 'pip install "rumblex[mic]"' in capsys.readouterr().err
+
+
+def test_mic_read_drains_and_resamples():
+    from rumblex.mic import Microphone, _device
+
+    assert _device("3") == 3 and _device("DGODO") == "DGODO" and _device(None) is None
+    mic = Microphone()  # not opened: blocks are put in its queue by hand, as PortAudio's callback would
+    for k in range(3):
+        mic._queue.put(np.full(800, k, np.float32))
+    assert mic.read().tolist() == [0.0] * 800 + [1.0] * 800 + [2.0] * 800
+
+    soxr = pytest.importorskip("soxr")
+    rate = 48000
+    mic._resampler = soxr.ResampleStream(rate, SAMPLE_RATE, 1, dtype="float32")
+    t = np.arange(2 * rate) / rate
+    tone = np.sin(2 * np.pi * 1000 * t).astype(np.float32)
+    out = []
+    for i in range(0, len(tone), 2400):  # 50 ms blocks, two per read
+        mic._queue.put(tone[i : i + 1200])
+        mic._queue.put(tone[i + 1200 : i + 2400])
+        out.append(mic.read())
+    out = np.concatenate(out)
+    assert abs(len(out) - 2 * SAMPLE_RATE) < 200  # the streaming resampler holds back a little at the end
+    spectrum = np.abs(np.fft.rfft(out[1000:17000]))
+    assert np.argmax(spectrum) * SAMPLE_RATE / 16000 == pytest.approx(1000, abs=2)
 
 
 # --- the real model, on CPU -------------------------------------------------------------------------------

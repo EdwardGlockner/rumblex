@@ -1,6 +1,6 @@
 """Command line: `rumblex audio.mp4 --output_format srt json`, and `rumblex serve` for an OpenAI-compatible
-transcription server (rumblex.server), and `rumblex stream` to stream a file as if it were live
-(rumblex.stream).
+transcription server (rumblex.server), and `rumblex stream` to transcribe a microphone or a file as it
+plays (rumblex.stream, rumblex.mic).
 
 Flags follow WhisperX where the meaning is the same (--model, --device, --batch_size, --compute_type,
 --language, --output_dir, --output_format, --max_line_width, --max_line_count, --highlight_words,
@@ -54,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="rumblex",
         description="Transcribe audio/video with word timestamps.",
         epilog="rumblex serve --help: run an OpenAI-compatible transcription server instead. "
-        "rumblex stream --help: stream a file as if it were live.",
+        "rumblex stream --help: transcribe a microphone live, or stream a file.",
     )
     p.add_argument("audio", nargs="+", help="audio or video files (anything ffmpeg reads)")
     p.add_argument("--version", action="version", version=f"rumblex {__version__}")
@@ -288,16 +288,24 @@ def serve_main(
 def build_stream_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="rumblex stream",
-        description="Stream a file as if it were live audio and print the text as it settles "
-        "(final, committed, tentative). See docs/streaming.md.",
+        description="Transcribe live from a microphone (--mic), or stream a file as if it were live audio, "
+        "and print the text as it settles (final, committed, tentative). See docs/streaming.md.",
     )
-    p.add_argument("audio", help="audio or video file (anything ffmpeg reads)")
+    p.add_argument("audio", nargs="?", help="audio or video file (anything ffmpeg reads); or use --mic")
     p.add_argument("--version", action="version", version=f"rumblex {__version__}")
     p.add_argument("--step", type=_positive(float), default=1.12,
                    help="seconds of audio between updates; measured: 1.12 and 0.64 (default: %(default)s)")  # fmt: skip
     p.add_argument("--fast", action="store_true",
-                   help="don't wait for real time; run each update as soon as the last one is done")  # fmt: skip
+                   help="file only: don't wait for real time; run each update as soon as the last one is done")  # fmt: skip
     p.add_argument("--jsonl", action="store_true", help="print each update as a line of JSON")
+    mic = p.add_argument_group('microphone (pip install "rumblex[mic]")')
+    mic.add_argument("--mic", action="store_true", help="listen to a microphone; stop with Ctrl+C")
+    mic.add_argument("--mic_device", default=None,
+                     help="input device: index or part of its name (default: the system's default input)")  # fmt: skip
+    mic.add_argument("--list_mics", action="store_true", help="list input devices and exit")
+    mic.add_argument("--seconds", type=_positive(float), default=None, help="stop after this much audio")
+    mic.add_argument("--save_audio", default=None, metavar="FILE",
+                     help="also write the audio that was streamed to this file (.wav or .flac)")  # fmt: skip
     m = p.add_argument_group("model")
     m.add_argument("--model", default="Reson8/Rumble-2-Flash",
                    help="Hugging Face repo id or local folder (default: %(default)s)")  # fmt: skip
@@ -326,8 +334,19 @@ def _make_streamer(args):
     )  # fmt: skip
 
 
-def stream_main(argv: Sequence[str], make_streamer: Callable = _make_streamer) -> int:
-    """`rumblex stream`: feed a file at real-time pace (or as fast as possible with --fast)."""
+def _make_mic(args):
+    """The microphone to listen to (not opened yet). Separate so tests can swap in a fake one. Raises
+    ImportError without sounddevice."""
+    from rumblex.mic import Microphone, _sounddevice
+
+    _sounddevice()
+    return Microphone(args.mic_device)
+
+
+def stream_main(argv: Sequence[str], make_streamer: Callable = _make_streamer,
+                make_mic: Callable = _make_mic) -> int:  # fmt: skip
+    """`rumblex stream`: listen to a microphone, or feed a file at real-time pace (or as fast as possible
+    with --fast)."""
     import json
     from dataclasses import asdict
 
@@ -339,24 +358,53 @@ def stream_main(argv: Sequence[str], make_streamer: Callable = _make_streamer) -
     from rumblex.audio import SAMPLE_RATE, load_audio
     from rumblex.stream import MEASURED_STEPS
 
-    args = build_stream_parser().parse_args(argv)
+    parser = build_stream_parser()
+    args = parser.parse_args(argv)
     console = Console(stderr=True, soft_wrap=True)
-    if not Path(args.audio).is_file():
-        console.print(f"[red]error:[/red] not found: {args.audio}", markup=True, highlight=False)
+
+    def error(msg: str) -> int:
+        from rich.markup import escape
+
+        console.print(f"[red]error:[/red] {escape(msg)}", markup=True, highlight=False)
         return 2
+
+    if args.list_mics:
+        from rumblex.mic import list_inputs
+
+        try:
+            lines = list_inputs()
+        except ImportError as e:
+            return error(str(e))
+        print("\n".join(lines) if lines else "no input devices found")
+        return 0
+    if args.mic == (args.audio is not None):
+        parser.error("give an audio file or --mic (one of them)")
+    if args.mic and args.fast:
+        parser.error("--fast is for files; a microphone runs at real time")
+    if not args.mic and not Path(args.audio).is_file():
+        return error(f"not found: {args.audio}")
     if args.language is not None:
         args.language = args.language.strip() or None
     if args.step < min(MEASURED_STEPS):
         console.print(f"[yellow]warning:[/yellow] steps below {min(MEASURED_STEPS)} s were not tested here; "
                       "at 320 ms the streamed WER was about 1.3x offline in the measurements behind "
                       "docs/streaming.md")  # fmt: skip
-    audio = load_audio(args.audio)
+    mic = None
+    if args.mic:
+        try:
+            mic = make_mic(args)  # before loading the model, so a missing package fails fast
+        except ImportError as e:
+            return error(str(e))
+        audio = None
+    else:
+        audio = load_audio(args.audio)
+        if args.seconds is not None:
+            audio = audio[: round(args.seconds * SAMPLE_RATE)]
     try:
         with console.status(f"loading {args.model}"):
             streamer = make_streamer(args)
     except Exception as e:  # noqa: BLE001 - a load failure gets a message and a hint, not a traceback
-        console.print(f"[red]error:[/red] could not load the model: {type(e).__name__}: {e}", markup=True,
-                      highlight=False)  # fmt: skip
+        error(f"could not load the model: {type(e).__name__}: {e}")
         hint = _load_error_hint(e)
         if hint:
             console.print(hint, markup=False, highlight=False)
@@ -366,6 +414,7 @@ def stream_main(argv: Sequence[str], make_streamer: Callable = _make_streamer) -
     live_view = not args.jsonl and out.is_terminal
     final: list[str] = []
     events = []
+    heard: list[np.ndarray] = []  # what was fed, for --save_audio
 
     def show(ev, live=None) -> None:
         events.append(ev)
@@ -376,8 +425,10 @@ def stream_main(argv: Sequence[str], make_streamer: Callable = _make_streamer) -
             view = Text("".join(final).lstrip()[-(out.width * 6) :])
             view.append(ev.committed, style="bold")
             view.append(ev.tentative, style="dim")
-            view.append(f"\n{ev.time:.1f} s, update {ev.update_ms:.0f} ms, window {ev.window:.1f} s",
-                        style="cyan")  # fmt: skip
+            status = f"\n{ev.time:.1f} s, update {ev.update_ms:.0f} ms, window {ev.window:.1f} s"
+            if mic is not None and not ev.done:
+                status += "; listening, Ctrl+C to stop"
+            view.append(status, style="cyan")
             live.update(view, refresh=True)
         else:
             print(
@@ -385,7 +436,12 @@ def stream_main(argv: Sequence[str], make_streamer: Callable = _make_streamer) -
                 flush=True,
             )
 
-    def run(live=None) -> None:
+    def feed(chunk, live) -> None:
+        heard.append(chunk)
+        for ev in streamer.feed(chunk):
+            show(ev, live)
+
+    def run_file(live=None) -> None:
         n = round(args.step * SAMPLE_RATE)
         start, pos = time.perf_counter(), 0
         while pos < len(audio):
@@ -396,26 +452,62 @@ def stream_main(argv: Sequence[str], make_streamer: Callable = _make_streamer) -
                     time.sleep(wait)
                 # audio that "arrived" while the last update ran is fed too, so a slow update is caught up
                 target = min(len(audio), max(target, int((time.perf_counter() - start) * SAMPLE_RATE)))
-            for ev in streamer.feed(audio[pos:target]):
-                show(ev, live)
+            feed(audio[pos:target], live)
             pos = target
         show(streamer.finish(), live)
 
-    if live_view:
-        with Live(console=out, auto_refresh=False, transient=True) as live:
-            run(live)
-    else:
-        run()
+    def run_mic(live=None) -> None:
+        limit = None if args.seconds is None else round(args.seconds * SAMPLE_RATE)
+        got = 0
+        try:
+            while limit is None or got < limit:
+                chunk = mic.read()  # everything since the last read: a slow update is caught up
+                if limit is not None:
+                    chunk = chunk[: limit - got]
+                got += len(chunk)
+                feed(chunk, live)
+        except KeyboardInterrupt:
+            pass
+        show(streamer.finish(), live)
+
+    def run(live=None) -> None:
+        run_mic(live) if mic is not None else run_file(live)
+
+    if mic is not None:
+        try:
+            mic.__enter__()
+        except Exception as e:  # noqa: BLE001 - a device that won't open gets a message, not a traceback
+            return error(f"could not open the microphone: {type(e).__name__}: {e}")
+        console.print(f"listening on {mic.name}; Ctrl+C to stop", highlight=False)
+    try:
+        if live_view:
+            with Live(console=out, auto_refresh=False, transient=True) as live:
+                run(live)
+        else:
+            run()
+    finally:
+        if mic is not None:
+            mic.__exit__(None, None, None)
+    if args.save_audio:
+        import soundfile
+
+        soundfile.write(
+            args.save_audio, np.concatenate(heard) if heard else np.zeros(0, np.float32), SAMPLE_RATE
+        )
     if not args.jsonl:
         if live_view:
             out.print("".join(final).strip())
         ms = np.array([e.update_ms for e in events[:-1]] or [0.0])
-        console.print(
+        summary = (
             f"{len(events)} updates; update time median {np.median(ms):.0f} ms, p90 "
             f"{np.percentile(ms, 90):.0f} ms, {int((ms > args.step * 1000).sum())} slower than the step; "
-            f"longest window {max(e.window for e in events):.1f} s",
-            highlight=False,
+            f"longest window {max(e.window for e in events):.1f} s"
         )
+        if mic is not None and mic.overflows:
+            summary += f"; {mic.overflows} input overflows (audio was lost)"
+        console.print(summary, highlight=False)
+    if args.save_audio:
+        console.print(f"audio written to {args.save_audio}", highlight=False)
     return 0
 
 
