@@ -113,7 +113,7 @@ words = toolbox.words_of(toolbox.load_transcript("talk.json"))
 matches = toolbox.find(words, ["climate change"])
 ranges = toolbox.spans(matches, pad=0.1)
 toolbox.bleep("talk.mp4", ranges, "clean.mp4")
-toolbox.select("talk.mp4", ranges, "all.mp4")            # keep=False takes them out
+toolbox.select("talk.mp4", ranges, "all.mp4")  # keep=False takes them out
 toolbox.cut_clips("talk.mp4", ranges, "clips/")
 ```
 
