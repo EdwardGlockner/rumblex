@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-08)
 
 - `rumblex stream --mic`: live transcription from a microphone (`pip install "rumblex[mic]"`), with
   `--list_mics`, `--mic_device`, `--seconds` and `--save_audio`.
