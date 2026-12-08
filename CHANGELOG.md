@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (2026-12-08)
 
 - `rumblex grep`, `rumblex cut` and `rumblex bleep`: find words and phrases in a transcript, cut audio or
   video into clips at them (or join them with `--supercut`, or take them out with `--remove`), or cover
