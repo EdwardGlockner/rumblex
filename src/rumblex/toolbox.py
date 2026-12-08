@@ -222,12 +222,21 @@ def _between(ranges: Sequence[tuple[float, float]]) -> str:
     return "+".join(f"gte(t,{s:.4f})*lt(t,{e:.4f})" for s, e in ranges) or "0"
 
 
+def _ffmpeg_major() -> int:
+    out = subprocess.run([_ffmpeg(), "-version"], check=False, capture_output=True, text=True).stdout
+    m = re.search(r"version n?(\d+)\.", out)
+    return int(m.group(1)) if m else 0
+
+
 def _filter_args(graph: str, tmp: Path) -> list[str]:
     if len(graph) <= MAX_INLINE_FILTER:
         return ["-filter_complex", graph]
     script = tmp / "filter.txt"
     script.write_text(graph, encoding="utf-8")
-    return ["-/filter_complex", str(script)]
+    # ffmpeg 7 reads an option's value from a file with "-/"; older versions have -filter_complex_script.
+    # A development build with no version number is taken as new.
+    major = _ffmpeg_major()
+    return ["-/filter_complex" if major == 0 or major >= 7 else "-filter_complex_script", str(script)]
 
 
 def _snap(ranges: Sequence[tuple[float, float]], fps: float | None) -> list[tuple[float, float]]:
@@ -268,19 +277,46 @@ def cut_clips(media: str | os.PathLike, ranges: Sequence[tuple[float, float]], o
     return outs
 
 
+def _complement(ranges: Sequence[tuple[float, float]]) -> list[tuple[float, float | None]]:
+    """The parts of the timeline outside sorted, merged `ranges`; the last one is open-ended."""
+    out: list[tuple[float, float | None]] = []
+    t = 0.0
+    for s, e in ranges:
+        if s > t:
+            out.append((t, s))
+        t = max(t, e)
+    out.append((t, None))
+    return out
+
+
 def select(media: str | os.PathLike, ranges: Sequence[tuple[float, float]], out: str | os.PathLike,
            keep: bool = True) -> Path:  # fmt: skip
-    """Write `media` with only `ranges` kept, joined (keep=True), or with them taken out (keep=False)."""
+    """Write `media` with only `ranges` kept, joined (keep=True), or with them taken out (keep=False).
+    Each kept piece is trimmed out (to the sample for audio) and the pieces are concatenated; with video,
+    ranges are first rounded to whole frames so audio and video keep the same length."""
     info = probe(media)
     if not info.has_audio:
         raise ToolboxError(f"{media} has no audio stream")
     rs = _snap(ranges, info.fps if info.has_video else None)
-    cond = _between(rs) if keep else f"not({_between(rs)})"
-    graph = f"[0:a:0]asetnsamples=n={_frame(info)}:p=0,aselect='{cond}',asetpts=N/SR/TB[a]"
-    maps = ["-map", "[a]"]
+    pieces: list[tuple[float, float | None]] = list(rs) if keep else _complement(rs)
+    if not pieces:
+        raise ToolboxError("nothing to keep")
+    n = len(pieces)
+
+    def trim(s: float, e: float | None) -> str:
+        return f"start={s:.6f}" + (f":end={e:.6f}" if e is not None else "")
+
+    parts = [f"[0:a:0]asplit={n}" + "".join(f"[a{k}]" for k in range(n))]
+    parts += [f"[a{k}]atrim={trim(s, e)},asetpts=PTS-STARTPTS[x{k}]" for k, (s, e) in enumerate(pieces)]
     if info.has_video:
-        graph += f";[0:v:0]select='{cond}',setpts=N/FRAME_RATE/TB[v]"
-        maps = ["-map", "[v]", *maps]
+        parts.append("[0:v:0]split=" + str(n) + "".join(f"[v{k}]" for k in range(n)))
+        parts += [f"[v{k}]trim={trim(s, e)},setpts=PTS-STARTPTS[y{k}]" for k, (s, e) in enumerate(pieces)]
+        joined = "".join(f"[y{k}][x{k}]" for k in range(n)) + f"concat=n={n}:v=1:a=1[v][a]"
+        maps = ["-map", "[v]", "-map", "[a]"]
+    else:
+        joined = "".join(f"[x{k}]" for k in range(n)) + f"concat=n={n}:v=0:a=1[a]"
+        maps = ["-map", "[a]"]
+    graph = ";".join([*parts, joined])
     with tempfile.TemporaryDirectory() as tmp:
         _run(["-i", str(media), *_filter_args(graph, Path(tmp)), *maps, str(out)])
     return Path(out)

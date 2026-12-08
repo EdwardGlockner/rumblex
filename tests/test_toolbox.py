@@ -252,6 +252,8 @@ def test_long_filter_goes_through_a_file(tmp_path, monkeypatch):
     tb.bleep(src, [(1.0, 1.5)], tmp_path / "m.wav", tone=None)
     m, _ = sf.read(tmp_path / "m.wav")
     assert np.abs(m[int(1.1 * SR) : int(1.4 * SR)]).max() == 0
+    tb.select(src, [(1.0, 1.5), (3.0, 3.25)], tmp_path / "k.wav")
+    assert abs(len(sf.read(tmp_path / "k.wav")[0]) / SR - 0.75) <= 0.002
 
 
 @needs_ffmpeg

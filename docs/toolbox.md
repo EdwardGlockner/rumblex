@@ -42,10 +42,10 @@ transcription options as in `rumblex`. `grep` takes transcripts or media files, 
   video is copied unchanged; `cut` re-encodes it.
 
 Each match is widened by `--pad` seconds on both sides (default 0.1, see below); overlapping ranges are
-merged. All work is done by ffmpeg filters, so long files are streamed, not loaded. Audio is cut in frames
-of about 1 ms, so a range starts and ends within 1 ms of its time. For video, `--supercut` and `--remove`
-round each range to whole frames, so audio and video stay the same length; this assumes a constant frame
-rate. Only the first audio and video streams are kept.
+merged. All work is done by ffmpeg filters, so long files are streamed, not loaded. `--supercut` and
+`--remove` trim audio to the sample; a bleep starts and ends within about 1 ms of its range. For video,
+`--supercut` and `--remove` round each range to whole frames, so audio and video stay the same length.
+Only the first audio and video streams are kept.
 
 ## How much of the word gets covered
 
