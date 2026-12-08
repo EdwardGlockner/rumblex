@@ -8,7 +8,8 @@ Per set (librispeech, ami, fleurs_nl) and step, for the language forced and dete
   a language (two updates in a row agreed), how many clips never settled, and how many settled on the
   clip's language.
 - Word latency as in stream_report.py (commit time minus the word's end in the audio, compute included),
-  and the time a word first appears in its final form.
+  also split into words that end in the first 3 s of the clip and the rest, and the time a word first
+  appears in its final form.
 - Update time (median, p90).
 
 For the TED excerpts at 1.12 s (forced): the streamed text with and without 60 s of quiet noise in the
@@ -32,7 +33,27 @@ import numpy as np
 from rumblex.bench import normalizer_for
 
 sys.path.insert(0, str(Path(__file__).parent))
-from stream_report import commit_times, errors, first_times, latencies, pooled, stats
+from stream_report import (
+    commit_times,
+    errors,
+    first_times,
+    latencies,
+    match_words,
+    normalize_word,
+    pooled,
+    stats,
+)
+
+EARLY_S = 3.0  # commit latency is also split at this word end: no commit comes from a shorter window
+
+
+def latencies_with_ends(ref_words: list, hyp: list[tuple[str, float]]) -> list[tuple[float, float]]:
+    """(hyp time minus ref end, ref end) for hypothesis words matched to reference words."""
+    ref = [(normalize_word(w), e) for w, _, e in ref_words if normalize_word(w)]
+    hy = [(normalize_word(w), t) for w, t in hyp if normalize_word(w)]
+    return [
+        (hy[j][1] - ref[i][1], ref[i][1]) for i, j in match_words([w for w, _ in ref], [w for w, _ in hy])
+    ]
 
 
 def load(path: Path) -> dict:
@@ -79,11 +100,11 @@ def short_sets(data: Path, name: str) -> dict | None:
             e = np.array([errors(c["ref"], r["text"], norm) for c, r in zip(clips, runs)])
             ups = [u for r in runs for u in r["updates"] if not u.get("finish")]
             ms = np.array([u["ms"] for u in ups])
-            commit = [
-                x
-                for c, r in zip(clips, runs)
-                for x in latencies(c["ref_words"], commit_times(r["text"], r["updates"]))
-            ]
+            commit, commit_early, commit_late = [], [], []
+            for c, r in zip(clips, runs):
+                for x, end in latencies_with_ends(c["ref_words"], commit_times(r["text"], r["updates"])):
+                    commit.append(x)
+                    (commit_early if end < EARLY_S else commit_late).append(x)
             first = [
                 x
                 for c, r in zip(clips, runs)
@@ -93,6 +114,8 @@ def short_sets(data: Path, name: str) -> dict | None:
                 "wer": round(pooled(e), 4),
                 "wer_ratio_to_offline": round(pooled(e) / pooled(off), 3) if pooled(off) else None,
                 "latency_commit_s": stats(commit),
+                "latency_commit_s_word_end_before_3s": stats(commit_early),
+                "latency_commit_s_word_end_from_3s": stats(commit_late),
                 "latency_first_final_s": stats(first),
                 "updates": len(ups),
                 "update_ms": stats(ms),

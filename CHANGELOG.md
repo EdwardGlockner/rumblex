@@ -4,6 +4,12 @@
 
 - `rumblex stream --mic`: live transcription from a microphone (`pip install "rumblex[mic]"`), with
   `--list_mics`, `--mic_device`, `--seconds` and `--save_audio`.
+- Streaming through a long pause: the window grew for the whole pause when a few words at its start could
+  not be cut. Those words are now made final once nothing new has been heard for 10 s, and the window
+  keeps its last 8 s.
+- Streaming no longer commits text from a window shorter than 3 s. In Dutch, made-up text from the first
+  second or two of audio could get committed. The first words of a stream are now committed up to about
+  1.2 s later.
 
 ## 0.7.0 (2026-12-07)
 
